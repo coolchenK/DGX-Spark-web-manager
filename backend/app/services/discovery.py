@@ -8,16 +8,18 @@ from typing import Any
 
 import docker
 import httpx
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models import Deployment, ModelAsset, utc_now
+from app.runtime.basalt import basalt_loaded, inspect_basalt_pack
+from app.runtime.strata import STRATA_IMAGE, strata_loaded
 from app.services.model_capabilities import (
     infer_model_capabilities,
     merge_runtime_model_capabilities,
 )
 
-MODEL_PAYLOAD_SUFFIXES = (".safetensors", ".bin", ".gguf", ".pt", ".pth", ".onnx")
+MODEL_PAYLOAD_SUFFIXES = (".safetensors", ".bin", ".gguf", ".basalt", ".pt", ".pth", ".onnx")
 DEPLOYMENT_LIFECYCLE_STATUSES = frozenset({"starting", "stopping", "deleting"})
 
 
@@ -105,6 +107,10 @@ def hf_snapshot_is_complete(repository_path: Path, snapshot_path: Path) -> bool:
 
 def infer_runtime(image: str, command: list[str]) -> str | None:
     haystack = " ".join([image, *command]).lower()
+    if image == STRATA_IMAGE:
+        return "strata"
+    if "basalt" in haystack:
+        return "basalt"
     if "viggle" in haystack:
         return "viggle"
     if "laya" in haystack:
@@ -151,6 +157,8 @@ def container_candidate(attrs: dict[str, Any]) -> dict[str, Any] | None:
 
     model_name = _argument(command, "--served-model-name", "--alias")
     model_path = _argument(command, "--model", "--model-path")
+    if runtime in {"strata", "basalt"}:
+        model_name = (config.get("Labels") or {}).get("com.dgx-spark-manager.route") or model_name
     model_name = model_name or model_path or attrs.get("Name", "").lstrip("/")
     state = attrs.get("State") or {}
     health = (state.get("Health") or {}).get("Status")
@@ -198,21 +206,36 @@ def directory_size(path: Path) -> int:
 
 def infer_model_metadata(model_path: Path, name: str) -> dict[str, Any]:
     config: dict[str, Any] = {}
+    is_strata_pack = (
+        (model_path / "pack/native_experts.txt").is_file()
+        and (model_path / "dense.gguf").is_file()
+    )
+    config_file = model_path / ("hf/config.json" if is_strata_pack else "config.json")
     try:
-        value = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
+        value = json.loads(config_file.read_text(encoding="utf-8"))
         if isinstance(value, dict):
             config = value
     except (OSError, json.JSONDecodeError):
         pass
 
     suffixes: set[str] = set()
+    filenames: set[str] = set()
     try:
         for path in model_path.rglob("*"):
             if path.is_file():
                 suffixes.add(path.suffix.lower())
+                filenames.add(path.name.casefold())
     except OSError:
         pass
-    if ".safetensors" in suffixes:
+    # NitroFusion2 ships a GGUF transformer beside a de-distillation LoRA.
+    # Prefer the actual GGUF payload when both formats are present.
+    if is_strata_pack:
+        model_format = "strata-pack"
+    elif ".basalt" in suffixes and inspect_basalt_pack(model_path) is not None:
+        model_format = "basalt"
+    elif any(filename.startswith("nf2-") and filename.endswith(".gguf") for filename in filenames):
+        model_format = "gguf"
+    elif ".safetensors" in suffixes:
         model_format = "safetensors"
     elif ".gguf" in suffixes:
         model_format = "gguf"
@@ -234,6 +257,22 @@ def infer_model_metadata(model_path: Path, name: str) -> dict[str, Any]:
                 method
                 for method in ("nvfp4", "fp8", "int8", "int4", "awq", "gptq")
                 if method in lowered_name
+            ),
+            None,
+        )
+    if not quantization:
+        quantization = next(
+            (
+                match.group(1)
+                for filename in filenames
+                if filename.endswith(".gguf")
+                for match in [
+                    re.search(
+                        r"(?:^|[-_.])(q\d+(?:_[a-z0-9]+)+)(?:\.gguf)?$",
+                        filename,
+                    )
+                ]
+                if match
             ),
             None,
         )
@@ -298,6 +337,10 @@ class DiscoveryService:
 
     @staticmethod
     def _probe(candidate: dict[str, Any]) -> dict[str, Any]:
+        if candidate.get("runtime") == "strata" and not strata_loaded(candidate["endpoint_url"]):
+            return {"health": "unhealthy"}
+        if candidate.get("runtime") == "basalt" and not basalt_loaded(candidate["endpoint_url"]):
+            return {"health": "unhealthy"}
         try:
             response = httpx.get(f"{candidate['endpoint_url']}/v1/models", timeout=3)
             response.raise_for_status()
@@ -336,6 +379,41 @@ class DiscoveryService:
             ("chat", "completion"),
             model_capabilities,
         )
+
+    def retry_unhealthy_deployments(self, db: Session, docker_client: Any) -> None:
+        pending = (Deployment.status == "running", Deployment.health == "unhealthy")
+        rows = db.execute(
+            select(Deployment.id, Deployment.container_id, Deployment.endpoint_url)
+            .where(*pending, Deployment.container_id.is_not(None))
+        ).all()
+        for deployment_id, container_id, endpoint in rows:
+            try:
+                container = docker_client.containers.get(container_id)
+            except docker.errors.NotFound:
+                continue
+            candidate = container_candidate(container.attrs)
+            if (
+                not candidate or candidate["status"] != "running"
+                or candidate["endpoint_url"] != endpoint
+            ):
+                continue
+            probe = self._probe(candidate)
+            if probe["health"] == "healthy":
+                db.execute(
+                    update(Deployment)
+                    .where(
+                        *pending,
+                        Deployment.id == deployment_id,
+                        Deployment.container_id == container_id,
+                        Deployment.endpoint_url == endpoint,
+                    )
+                    .values(
+                        health="healthy",
+                        api_model_name=probe["api_model_name"],
+                        last_checked_at=utc_now(),
+                    )
+                )
+                db.commit()
 
     def scan_containers(self, db: Session) -> list[Deployment]:
         client = self._docker_client()

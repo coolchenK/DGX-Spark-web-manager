@@ -4782,7 +4782,7 @@ def test_start_action_waits_for_real_runtime_health(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("command_changed", [False, True])
 def test_update_handler_replaces_container_and_keeps_deployment_id(
-    tmp_path, monkeypatch, command_changed
+    tmp_path, monkeypatch, command_changed,
 ):
     model_root = tmp_path / "models"
     model_path = model_root / "qwen"

@@ -5,13 +5,19 @@ import json
 
 import httpx
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, StreamingResponse
 
 from app.config import Settings
+from app.gateway.compact import compact_reply, prepare_compact
 
 LOCAL_PREFIX = "/_magpie/local"
 GATEWAY_URL = "http://127.0.0.1:3425"
+RESPONSES = "/v1/responses"
+COMPACT = RESPONSES + "/compact"
+LITE = RESPONSES + "/lite"
+INFERENCE = {"/v1/chat/completions", "/v1/completions", RESPONSES}
 FORWARD_HEADERS = {
     "authorization",
     "x-api-key",
@@ -20,6 +26,8 @@ FORWARD_HEADERS = {
     "anthropic-beta",
     "openai-beta",
     "content-type",
+    "content-encoding",
+    "x-openai-internal-codex-responses-lite",
     "accept",
     "user-agent",
     # Magpie otherwise hashes the first user message, shared by some agent tasks.
@@ -74,7 +82,7 @@ class MagpieGatewayMiddleware:
             return await self.app(scope, receive, send)
         legacy = authorization.startswith("Bearer dgx_")
         if legacy:
-            if path not in {"/v1/chat/completions", "/v1/completions", "/v1/responses"}:
+            if path not in INFERENCE and not (request.method == "POST" and path in {COMPACT, LITE}):
                 return await self.app(scope, receive, send)
             from app.api.gateway import GatewayAuthError, require_gateway_key
 
@@ -100,7 +108,6 @@ class MagpieGatewayMiddleware:
         # Magpie otherwise trusts loopback requests, including invalid keys.
         # Always mark this proxy hop as remote and keep MAGPIE_TRUST_PROXY off.
         headers["x-forwarded-for"] = "192.0.2.1"
-        url = httpx.URL(GATEWAY_URL + path, query=scope.get("query_string", b""))
         timeout = httpx.Timeout(connect=10, read=600, write=600, pool=10)
         started = False
 
@@ -111,12 +118,21 @@ class MagpieGatewayMiddleware:
             await send(message)
 
         try:
+            kept = None
             content = request.stream()
-            if request.method == "POST" and path in {
-                "/v1/chat/completions",
-                "/v1/completions",
-                "/v1/responses",
-            }:
+            if request.method == "POST" and path == LITE:
+                path = RESPONSES
+                headers["x-openai-internal-codex-responses-lite"] = "true"
+            if request.method == "POST" and path == COMPACT:
+                content, kept = await prepare_compact(request)
+                headers.pop("content-encoding", None)
+                if kept is not None:
+                    path = RESPONSES
+            elif (
+                request.method == "POST"
+                and path in INFERENCE
+                and not headers.get("content-encoding")
+            ):
                 raw_body = await request.body()
                 content = raw_body
                 try:
@@ -130,6 +146,7 @@ class MagpieGatewayMiddleware:
                     # Explicit provider IDs work before Magpie refreshes its catalog.
                     body["model"] = "dgx-local/" + model
                     content = json.dumps(body).encode()
+            url = httpx.URL(GATEWAY_URL + path, query=scope.get("query_string", b""))
             async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 async with client.stream(
                     request.method, url, headers=headers, content=content
@@ -137,19 +154,28 @@ class MagpieGatewayMiddleware:
                     response_headers = {
                         k: v
                         for k, v in upstream.headers.items()
-                        if k.lower() in {"content-type", "retry-after", "x-request-id"}
+                        if k.lower()
+                        in {"content-type", "retry-after", "x-request-id", "x-codex-turn-state"}
                     }
                     response_headers.update(
                         {"cache-control": "no-store", "x-accel-buffering": "no"}
                     )
-                    response = StreamingResponse(
-                        upstream.aiter_bytes(),
-                        status_code=upstream.status_code,
-                        headers=response_headers,
-                    )
+                    if kept is not None and upstream.is_success:
+                        response_headers.pop("content-type", None)
+                        response = await compact_reply(upstream, kept, response_headers)
+                    else:
+                        response = StreamingResponse(
+                            upstream.aiter_bytes(),
+                            status_code=upstream.status_code,
+                            headers=response_headers,
+                        )
                     await response(scope, receive, tracked_send)
         except ClientDisconnect:
             return
+        except HTTPException as exc:
+            await JSONResponse({"error": {"message": exc.detail}}, exc.status_code)(
+                scope, receive, send
+            )
         except httpx.HTTPError:
             if started:
                 raise

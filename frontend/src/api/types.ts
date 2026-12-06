@@ -61,6 +61,7 @@ export interface Deployment {
   name: string
   model_id: string | null
   runtime: string
+  image_studio?: { family: string; supports_edit: boolean; default_steps: number; steps: number[] } | null
   container_id: string | null
   container_name: string | null
   endpoint_url: string
@@ -302,10 +303,10 @@ export interface HuggingFaceModelInfo {
 export interface ManagerSettings {
   huggingface: { token_configured: boolean; cache_dir: string }
   models: { roots: string[] }
-  runtimes: { vllm: string[]; sglang: string[]; llama_cpp: string[] }
+  runtimes: { vllm: string[]; sglang: string[]; llama_cpp: string[]; basalt?: string[] }
 }
 
-export type RuntimeName = 'vllm' | 'sglang' | 'llama_cpp'
+export type RuntimeName = 'vllm' | 'sglang' | 'llama_cpp' | 'basalt'
 
 export interface HistoryClearResult {
   status: 'cleared'

@@ -26,6 +26,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Segmented,
   Space,
   Steps,
   Tag,
@@ -80,8 +81,8 @@ interface DeploymentWizardValues extends DeploymentFormValues {
 }
 
 function benchmarkDisplay(item: Deployment) {
-  if (item.runtime === 'viggle') return <Tag>图片生成 · TPS 不适用</Tag>
-  if (item.runtime === 'laya') return <Tag>决策模型 · TPS 不适用</Tag>
+  if (item.runtime === 'viggle') return <Tooltip title="图片生成模型不适用文本 TPS"><Typography.Text type="secondary">不适用</Typography.Text></Tooltip>
+  if (item.runtime === 'laya') return <Tooltip title="决策模型不适用文本 TPS"><Typography.Text type="secondary">不适用</Typography.Text></Tooltip>
   if (item.benchmark_status === 'succeeded' && item.benchmark_tps != null) {
     const details = [
       item.benchmark_completion_tokens != null
@@ -353,6 +354,7 @@ export function DeploymentsPage() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editingDeployment, setEditingDeployment] = useState<Deployment | null>(null)
   const [step, setStep] = useState(0)
+  const [wizardDirty, setWizardDirty] = useState(false)
   const [editedFields, setEditedFields] = useState<Set<string>>(new Set())
   const editedFieldsRef = useRef<Set<string>>(new Set())
   const [advancedDrafts, setAdvancedDrafts] = useState(false)
@@ -360,6 +362,8 @@ export function DeploymentsPage() {
   const [preview, setPreview] = useState<DeploymentPreview | null>(null)
   const [previewedPayload, setPreviewedPayload] = useState<DeploymentFormValues | null>(null)
   const [logsFor, setLogsFor] = useState<Deployment | null>(null)
+  const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'stopped' | 'unhealthy'>('all')
+  const [searchQuery, setSearchQuery] = useState('')
   const [uninstallTarget, setUninstallTarget] = useState<Deployment | null>(null)
   const [uninstallConfirmation, setUninstallConfirmation] = useState('')
   const [pendingDeploymentActions, setPendingDeploymentActions] = useState<
@@ -382,16 +386,35 @@ export function DeploymentsPage() {
     refetchOnMount: deploymentTargetId ? 'always' : undefined,
   })
   const locatedDeployment = deployments.data?.find((item) => item.id === deploymentTargetId)
+  const statusCounts = useMemo(() => {
+    const list = deployments.data ?? []
+    return {
+      all: list.length,
+      running: list.filter((item) => item.status === 'running' && item.health !== 'unhealthy').length,
+      stopped: list.filter((item) => ['stopped', 'exited'].includes(item.status) && item.health !== 'unhealthy').length,
+      unhealthy: list.filter((item) => item.health === 'unhealthy' || item.status === 'failed').length,
+    }
+  }, [deployments.data])
   const visibleDeployments = useMemo(() => {
-    const items = locatedDeployment ? [locatedDeployment] : deployments.data ?? []
-    return [...items].sort((left, right) => {
+    const baseItems = locatedDeployment ? [locatedDeployment] : deployments.data ?? []
+    const filtered = locatedDeployment
+      ? baseItems
+      : baseItems.filter((item) => {
+          if (statusFilter === 'running' && !(item.status === 'running' && item.health !== 'unhealthy')) return false
+          if (statusFilter === 'stopped' && !(['stopped', 'exited'].includes(item.status) && item.health !== 'unhealthy')) return false
+          if (statusFilter === 'unhealthy' && !(item.health === 'unhealthy' || item.status === 'failed')) return false
+          const q = searchQuery.trim().toLowerCase()
+          if (!q) return true
+          return `${item.name} ${item.api_model_name} ${item.runtime} ${item.endpoint_url}`.toLowerCase().includes(q)
+        })
+    return [...filtered].sort((left, right) => {
       const leftMemory = left.memory_used_bytes
       const rightMemory = right.memory_used_bytes
       if (leftMemory == null) return rightMemory == null ? left.name.localeCompare(right.name) : 1
       if (rightMemory == null) return -1
       return leftMemory - rightMemory || left.name.localeCompare(right.name)
     })
-  }, [deployments.data, locatedDeployment])
+  }, [deployments.data, locatedDeployment, searchQuery, statusFilter])
   const locatorValidated = deployments.isFetchedAfterMount && !deployments.error
   const clearDeploymentLocator = () => {
     const next = new URLSearchParams(searchParams)
@@ -509,7 +532,7 @@ export function DeploymentsPage() {
     const recommendedTokens = result.speculative_defaults?.num_speculative_tokens?.value
     const compatibleDrafts = result.draft_candidates.filter((candidate) => candidate.status === 'compatible')
     const preferredDraft = compatibleDrafts.find(isExternalDraftCandidate) ?? compatibleDrafts[0]
-    const autoDraft = result.runtime !== 'llama_cpp'
+    const autoDraft = result.runtime !== 'llama_cpp' && result.runtime !== 'basalt'
       && !editingDeployment
       && !currentSpeculative
       && !currentEdited.has('speculative.draft_model_id')
@@ -573,8 +596,11 @@ export function DeploymentsPage() {
     const model = models.data?.find((item) => item.id === selectedModelId)
     if (!model) return
     const shortName = model.name.split('/').pop() ?? model.name
+    const isBasaltModel = model.format === 'basalt'
+    const targetRuntime = isBasaltModel ? 'basalt' : runtime
     applyingRecommendation.current = true
     form.setFieldsValue({
+      ...(isBasaltModel ? { runtime: 'basalt', image: 'dgx-local/basalt:qwen4exp-6f472f6-cu130' } : {}),
       name: shortName,
       model_path: model.local_path,
       api_model_name: model.alias ?? shortName.toLowerCase(),
@@ -583,14 +609,14 @@ export function DeploymentsPage() {
       memory_fraction: 0.8,
       max_concurrency: 8,
       max_batched_tokens: undefined,
-      quantization: runtime === 'llama_cpp' ? 'gguf' : 'auto',
+      quantization: targetRuntime === 'llama_cpp' ? 'gguf' : 'auto',
       generation_defaults: Object.fromEntries(
         [...recommendationFieldPaths]
           .filter((path) => path.startsWith('generation_defaults.'))
           .map((path) => [path.split('.')[1], undefined]),
       ),
       speculative: null,
-      llama_cpp: runtime === 'llama_cpp' ? {
+      llama_cpp: targetRuntime === 'llama_cpp' ? {
         gpu_layers: 'all',
         jinja: true,
         continuous_batching: true,
@@ -612,6 +638,7 @@ export function DeploymentsPage() {
   const openCreate = useCallback(() => {
     setEditingDeployment(null)
     resetWizardState()
+    setWizardDirty(false)
     form.resetFields()
     applyingRecommendation.current = true
     form.setFieldsValue(defaultValues)
@@ -628,6 +655,7 @@ export function DeploymentsPage() {
     }
     const restored = deploymentToFormValues(deployment, model, mode)
     resetWizardState()
+    setWizardDirty(false)
     setEditingDeployment(mode === 'edit' ? deployment : null)
     applyingRecommendation.current = true
     form.resetFields()
@@ -653,17 +681,31 @@ export function DeploymentsPage() {
     if (selectedModelId && models.data?.some((item) => item.id === selectedModelId)) {
       openCreate()
       selectModel(selectedModelId)
+      return
     }
-  }, [models.data, openCreate, searchParams, selectModel])
+    if (searchParams.get('create') === '1' && !drawerOpenRef.current) {
+      openCreate()
+      const next = new URLSearchParams(searchParams)
+      next.delete('create')
+      setSearchParams(next, { replace: true })
+    }
+  }, [models.data, openCreate, searchParams, selectModel, setSearchParams])
 
   const closeDrawer = () => {
     drawerOpenRef.current = false
     invalidatePreview()
     setDrawerOpen(false)
     setEditingDeployment(null)
+    setWizardDirty(false)
     resetWizardState()
     form.resetFields()
   }
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const body = document.querySelector<HTMLElement>('.deployment-wizard-drawer .ant-drawer-body')
+    if (body) body.scrollTop = 0
+  }, [drawerOpen, step])
 
   const payloadFromForm = useCallback((): DeploymentFormValues => {
     const values = form.getFieldsValue(true)
@@ -738,7 +780,7 @@ export function DeploymentsPage() {
         Object.entries(deploymentValues.chat_template_kwargs ?? {})
           .filter(([, value]) => value !== undefined && value !== null && value !== ''),
       ),
-      speculative: runtime === 'llama_cpp' ? null : speculative,
+      speculative: (runtime === 'llama_cpp' || runtime === 'basalt') ? null : speculative,
       llama_cpp: runtime === 'llama_cpp' ? {
         model_file: deploymentValues.llama_cpp?.model_file || undefined,
         mmproj_file: deploymentValues.llama_cpp?.mmproj_file || undefined,
@@ -817,6 +859,8 @@ export function DeploymentsPage() {
     onSuccess: () => {
       message.success(editingDeployment ? '部署更新任务已创建' : '部署任务已创建')
       closeDrawer()
+      queryClient.invalidateQueries({ queryKey: ['deployments'] })
+      queryClient.invalidateQueries({ queryKey: ['gateway-stats'] })
       queryClient.invalidateQueries({ queryKey: ['tasks'] })
     },
     onError: (error: Error) => {
@@ -1015,7 +1059,7 @@ export function DeploymentsPage() {
       return
     }
     if (step === 2) {
-      if (runtime === 'llama_cpp') {
+      if (runtime === 'llama_cpp' || runtime === 'basalt') {
         try {
           await form.validateFields([
             ['llama_cpp', 'model_file'],
@@ -1125,8 +1169,41 @@ export function DeploymentsPage() {
     setStep((current) => Math.max(0, current - 1))
   }
 
+  const handleStepJump = async (targetStep: number) => {
+    if (!editingDeployment || targetStep === step) return
+    if (targetStep === 3) {
+      if (step === 2) {
+        await goForward()
+      } else {
+        try {
+          await form.validateFields([...basicFields, ...recommendationValidationFields])
+        } catch {
+          return
+        }
+        const payload = payloadFromForm()
+        previewController.current?.abort()
+        const controller = new AbortController()
+        const sequence = previewSequence.current + 1
+        previewSequence.current = sequence
+        previewController.current = controller
+        previewMutation.mutate({ payload: cloneJson(payload), sequence, controller })
+      }
+      return
+    }
+    if (step === 0 && targetStep > 0) {
+      try {
+        await form.validateFields(basicFields)
+      } catch {
+        return
+      }
+    }
+    if (step === 3) invalidatePreview()
+    setStep(targetStep)
+  }
+
   const onValuesChange = (changed: Record<string, unknown>) => {
     if (applyingRecommendation.current) return
+    setWizardDirty(true)
     invalidatePreview(step === 0 ? 0 : step === 1 ? 1 : 2)
     setDraftValidationError(null)
     const changedPaths = flattenChangedFields(changed)
@@ -1144,7 +1221,9 @@ export function DeploymentsPage() {
           ? 'vllm/vllm-openai:v0.27.1'
           : nextRuntime === 'sglang'
             ? 'sglang-inkling:specforge'
-            : 'nvidia/cuda:12.9.0-devel-ubuntu24.04',
+            : nextRuntime === 'basalt'
+              ? 'dgx-local/basalt:qwen4exp-6f472f6-cu130'
+              : 'nvidia/cuda:12.9.0-devel-ubuntu24.04',
         speculative: null,
         llama_cpp: nextRuntime === 'llama_cpp' ? {
           gpu_layers: 'all',
@@ -1220,33 +1299,44 @@ export function DeploymentsPage() {
     const rowPending = Boolean(pendingAction)
     const primaryPending = pendingAction === primaryAction
     const deletePending = pendingAction === 'delete'
-    const uninstallButton = (
-      <Tooltip title={item.managed || item.container_name
-        ? `卸载服务 ${item.name}`
-        : '缺少容器名称，无法安全确认卸载。'}>
-        <span>
-          <Button
-            size={mobile ? 'middle' : 'small'}
-            danger
-            icon={<DeleteOutlined />}
-            aria-label={`卸载服务 ${item.name}`}
-            disabled={rowPending || (!item.managed && !item.container_name)}
-            loading={deletePending}
-            onClick={item.managed ? undefined : () => openDiscoveredUninstall(item)}
-          >
-            卸载服务
-          </Button>
-        </span>
-      </Tooltip>
-    )
-    return <Space wrap>
-      <Button size={mobile ? 'middle' : 'small'} icon={<FileTextOutlined />} onClick={() => setLogsFor(item)}>
-        {mobile ? '日志' : null}
+    const uninstallActionButton = (
+      <Button
+        size={mobile ? 'middle' : 'small'}
+        type={mobile ? 'default' : 'text'}
+        danger
+        icon={mobile ? <DeleteOutlined /> : undefined}
+        aria-label={`卸载服务 ${item.name}`}
+        disabled={rowPending || (!item.managed && !item.container_name)}
+        loading={deletePending}
+        onClick={item.managed ? undefined : () => openDiscoveredUninstall(item)}
+      >
+        卸载服务
       </Button>
+    )
+    const uninstallControl = item.managed ? (
+      <Popconfirm
+        title={`卸载服务 ${item.name}`}
+        description="将删除服务容器、部署记录和网关路由，但保留模型文件。"
+        okText="确认卸载"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        onConfirm={() => runDeploymentAction(item, 'delete')}
+      >
+        {uninstallActionButton}
+      </Popconfirm>
+    ) : !item.container_name ? (
+      <Tooltip title="缺少容器名称，无法安全确认卸载。">
+        <span>{uninstallActionButton}</span>
+      </Tooltip>
+    ) : (
+      uninstallActionButton
+    )
+    return <div className="row-actions">
       <Tooltip title={isRunning
         ? '释放 GPU/统一内存，但保留容器配置、网关别名和模型文件。'
         : `启动实例 ${item.name}`}>
         <Button
+          className="row-action-primary"
           size={mobile ? 'middle' : 'small'}
           loading={primaryPending}
           disabled={rowPending}
@@ -1257,37 +1347,53 @@ export function DeploymentsPage() {
           {isRunning ? '停止实例' : '启动'}
         </Button>
       </Tooltip>
-      <Tooltip title="重启实例">
-        <Button
-          size={mobile ? 'middle' : 'small'}
-          icon={<ReloadOutlined />}
-          loading={pendingAction === 'restart'}
-          disabled={rowPending}
-          onClick={() => runDeploymentAction(item, 'restart')}
-          aria-label="重启实例"
-        />
-      </Tooltip>
-      {item.managed && <>
-        {!['laya', 'viggle'].includes(item.runtime) && <><Tooltip title="编辑部署参数">
-          <Button size={mobile ? 'middle' : 'small'} icon={<EditOutlined />} onClick={() => openFromDeployment(item, 'edit')} aria-label="编辑部署参数" />
-        </Tooltip>
-        <Tooltip title="克隆部署">
-          <Button size={mobile ? 'middle' : 'small'} icon={<CopyOutlined />} onClick={() => openFromDeployment(item, 'clone')} aria-label="克隆部署" />
-        </Tooltip>
-        </>}
-        <Popconfirm
-          title={`卸载服务 ${item.name}`}
-          description="将删除服务容器、部署记录和网关路由，但保留模型文件。"
-          okText="确认卸载"
-          cancelText="取消"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => runDeploymentAction(item, 'delete')}
-        >
-          {uninstallButton}
-        </Popconfirm>
-      </>}
-      {!item.managed && uninstallButton}
-    </Space>
+      <Button
+        size={mobile ? 'middle' : 'small'}
+        type={mobile ? 'default' : 'text'}
+        icon={mobile ? <FileTextOutlined /> : undefined}
+        aria-label={`查看日志 ${item.name}`}
+        onClick={() => setLogsFor(item)}
+      >
+        日志
+      </Button>
+      <Button
+        size={mobile ? 'middle' : 'small'}
+        type={mobile ? 'default' : 'text'}
+        icon={mobile ? <ReloadOutlined /> : undefined}
+        loading={pendingAction === 'restart'}
+        disabled={rowPending}
+        onClick={() => runDeploymentAction(item, 'restart')}
+        aria-label="重启实例"
+      >
+        重启
+      </Button>
+      {item.managed && !['laya', 'viggle', 'strata'].includes(item.runtime) && (
+        <>
+          <Button
+            size={mobile ? 'middle' : 'small'}
+            type={mobile ? 'default' : 'text'}
+            icon={mobile ? <EditOutlined /> : undefined}
+            onClick={() => openFromDeployment(item, 'edit')}
+            aria-label="编辑部署参数"
+          >
+            编辑
+          </Button>
+          <Button
+            size={mobile ? 'middle' : 'small'}
+            type={mobile ? 'default' : 'text'}
+            icon={mobile ? <CopyOutlined /> : undefined}
+            onClick={() => openFromDeployment(item, 'clone')}
+            aria-label="克隆部署"
+          >
+            克隆
+          </Button>
+        </>
+      )}
+      <div className="row-actions-danger">
+        <span className="row-actions-divider" aria-hidden="true" />
+        {uninstallControl}
+      </div>
+    </div>
   }
 
   const stepContent = [
@@ -1350,9 +1456,30 @@ export function DeploymentsPage() {
     <div className="page-stack">
       <PageHeader
         title="部署实例"
-        description="管理已发现容器，并通过受控适配器创建新服务"
+        meta={deployments.data ? `${statusCounts.running} / ${statusCounts.all} 运行中` : undefined}
         extra={<Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>新建部署</Button>}
       />
+      {!deploymentTargetId && (deployments.data?.length ?? 0) > 0 && (
+        <div className="workspace-toolbar">
+          <Segmented
+            value={statusFilter}
+            onChange={(value) => setStatusFilter(value as 'all' | 'running' | 'stopped' | 'unhealthy')}
+            options={[
+              { label: `全部 ${statusCounts.all}`, value: 'all' },
+              { label: `运行中 ${statusCounts.running}`, value: 'running' },
+              { label: `已停止 ${statusCounts.stopped}`, value: 'stopped' },
+              ...(statusCounts.unhealthy > 0 ? [{ label: `异常 ${statusCounts.unhealthy}`, value: 'unhealthy' }] : []),
+            ]}
+          />
+          <Input.Search
+            className="workspace-toolbar-search"
+            allowClear
+            placeholder="按名称、模型或端口筛选"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+          />
+        </div>
+      )}
       {deploymentTargetId && !deployments.error && (locatedDeployment || locatorValidated) && (
         <Alert
           type={locatedDeployment ? 'info' : 'warning'}
@@ -1365,43 +1492,117 @@ export function DeploymentsPage() {
         />
       )}
       <QueryState loading={deployments.isLoading} error={deployments.error} empty={!visibleDeployments.length}>
-        <ResponsiveDataView data={visibleDeployments} rowKey="id" columns={[
-          { title: '实例', dataIndex: 'name', render: (_, item) => <div className="primary-cell"><strong>{item.name}</strong><small>{item.api_model_name}</small></div> },
-          { title: '运行时', dataIndex: 'runtime', width: 100, render: (value) => <Tag>{value}</Tag> },
-          { title: '端点', dataIndex: 'endpoint_url' },
-          { title: '所有权', dataIndex: 'managed', width: 90, render: (value) => value ? '管理器' : '已发现' },
-          { title: '状态', dataIndex: 'health', width: 100, render: (value) => <StatusBadge status={value} /> },
-          { title: '实际内存', dataIndex: 'memory_used_bytes', width: 140, render: (_, item) => memoryDisplay(item) },
-          { title: 'TPS', dataIndex: 'benchmark_tps', width: 140, render: (_, item) => benchmarkDisplay(item) },
-          { title: '操作', width: 400, render: (_, item) => operationButtons(item) },
-        ]} renderMobile={(item) => (
-          <div className="mobile-record">
-            <Flex justify="space-between"><strong>{item.name}</strong><StatusBadge status={item.health} /></Flex>
-            <Typography.Text type="secondary">{item.api_model_name}</Typography.Text>
-            <dl><div><dt>运行时</dt><dd>{item.runtime}</dd></div><div><dt>端点</dt><dd>{item.endpoint_url}</dd></div><div><dt>实际内存</dt><dd>{memoryDisplay(item)}</dd></div><div><dt>TPS</dt><dd>{benchmarkDisplay(item)}</dd></div></dl>
-            {operationButtons(item, true)}
-          </div>
-        )} />
+        <div className="workspace-surface">
+          <ResponsiveDataView data={visibleDeployments} rowKey="id" columns={[
+            {
+              title: '实例',
+              dataIndex: 'name',
+              render: (_, item) => (
+                <div className="primary-cell">
+                  <strong className="deployment-name-text" title={item.name}>{item.name}</strong>
+                  <small>{item.api_model_name}</small>
+                  {item.health === 'unhealthy' && item.benchmark_error && (
+                    <span className="deployment-error-hint" title={item.benchmark_error}>{item.benchmark_error}</span>
+                  )}
+                </div>
+              ),
+            },
+            {
+              title: '运行时',
+              dataIndex: 'runtime',
+              width: 96,
+              render: (value, item) => (
+                <div className="deployment-runtime-cell">
+                  <Tag bordered={false} className="meta-pill">{value}</Tag>
+                  {!item.managed && <span className="deployment-origin-note">已发现</span>}
+                </div>
+              ),
+            },
+            {
+              title: '端点',
+              dataIndex: 'endpoint_url',
+              width: 138,
+              render: (value: string) => (
+                <Typography.Text className="endpoint-copy-code" copyable={{ text: value }}>
+                  {value.replace(/^https?:\/\//, '')}
+                </Typography.Text>
+              ),
+            },
+            { title: '状态', dataIndex: 'health', width: 80, render: (value) => <StatusBadge status={value} /> },
+            { title: '实际内存', dataIndex: 'memory_used_bytes', width: 92, render: (_, item) => <span className="tabular-num nowrap-cell">{memoryDisplay(item)}</span> },
+            { title: 'TPS', dataIndex: 'benchmark_tps', width: 112, render: (_, item) => <span className="tabular-num nowrap-cell">{benchmarkDisplay(item)}</span> },
+            { title: '操作', width: 312, render: (_, item) => operationButtons(item) },
+          ]} renderMobile={(item) => (
+            <div className="mobile-record">
+              <Flex justify="space-between" align="center" gap={8}><strong>{item.name}</strong><StatusBadge status={item.health} /></Flex>
+              <Typography.Text type="secondary">{item.api_model_name}</Typography.Text>
+              {item.health === 'unhealthy' && item.benchmark_error && (
+                <span className="deployment-error-hint">{item.benchmark_error}</span>
+              )}
+              <dl>
+                <div><dt>运行时</dt><dd>{item.runtime}{!item.managed ? ' · 已发现' : ''}</dd></div>
+                <div><dt>端点</dt><dd>{item.endpoint_url.replace(/^https?:\/\//, '')}</dd></div>
+                <div><dt>实际内存</dt><dd>{memoryDisplay(item)}</dd></div>
+                <div><dt>TPS</dt><dd>{benchmarkDisplay(item)}</dd></div>
+              </dl>
+              {operationButtons(item, true)}
+            </div>
+          )} />
+        </div>
       </QueryState>
       <Drawer
+        className="deployment-wizard-drawer"
         title={editingDeployment ? `编辑 ${editingDeployment.name}` : '新建模型部署'}
         width="min(900px, 100vw)"
         open={drawerOpen}
+        maskClosable={!wizardDirty}
+        keyboard={!wizardDirty}
         onClose={closeDrawer}
         destroyOnHidden
       >
-        <Steps
-          className="deployment-wizard-steps"
-          size="small"
-          current={step}
-          direction={screens.md ? 'horizontal' : 'vertical'}
-          items={[
-            { title: '基础模型' },
-            { title: '推荐配置' },
-            { title: runtime === 'llama_cpp' ? 'llama.cpp' : 'Draft Model' },
-            { title: '部署预览' },
-          ]}
-        />
+        {screens.md ? (
+          <Steps
+            className="deployment-wizard-steps"
+            size="small"
+            current={step}
+            onChange={editingDeployment ? (nextStep) => { void handleStepJump(nextStep) } : undefined}
+            items={[
+              { title: '基础模型' },
+              { title: '推荐配置' },
+              { title: runtime === 'llama_cpp' ? 'llama.cpp' : 'Draft Model' },
+              { title: '部署预览' },
+            ]}
+          />
+        ) : (
+          <div className="mobile-wizard-progress" aria-label={`部署步骤 ${step + 1} / 4`}>
+            <div className="mobile-wizard-progress-head">
+              <span className="mobile-wizard-step-badge">{step + 1} / 4</span>
+              <strong>{['基础模型', '推荐配置', runtime === 'llama_cpp' ? 'llama.cpp' : 'Draft Model', '部署预览'][step]}</strong>
+            </div>
+            {editingDeployment ? (
+              <div className="mobile-wizard-jump-tabs" role="tablist" aria-label="编辑步骤切换">
+                {['基础', '推荐', runtime === 'llama_cpp' ? 'llama' : 'Draft', '预览'].map((label, idx) => (
+                  <button
+                    key={label}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === step}
+                    className={`mobile-wizard-jump-tab${idx === step ? ' is-current' : idx < step ? ' is-done' : ''}`}
+                    onClick={() => { void handleStepJump(idx) }}
+                  >
+                    {idx + 1}. {label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="mobile-wizard-segments" aria-hidden="true">
+                {[0, 1, 2, 3].map((idx) => (
+                  <span key={idx} className={idx <= step ? 'is-active' : undefined} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
         <Form
           form={form}
           layout="vertical"
@@ -1410,7 +1611,11 @@ export function DeploymentsPage() {
         >
           {stepContent[step]}
           <div className="deployment-wizard-actions">
-            <Button aria-label="上一步" icon={<LeftOutlined />} disabled={step === 0} onClick={goBack}>上一步</Button>
+            {step > 0 ? (
+              <Button aria-label="上一步" icon={<LeftOutlined />} onClick={goBack}>上一步</Button>
+            ) : (
+              <span className="deployment-wizard-step-hint">第 1 / 4 步{wizardDirty ? ' · 有未保存修改' : ''}</span>
+            )}
             {step < 3 ? (
               <Button
                 type="primary"
@@ -1437,7 +1642,7 @@ export function DeploymentsPage() {
           </div>
         </Form>
       </Drawer>
-      <Drawer title={`${logsFor?.name ?? ''} 日志`} width={760} open={Boolean(logsFor)} onClose={() => setLogsFor(null)}>
+      <Drawer className="log-drawer" title={`${logsFor?.name ?? ''} 日志`} width="min(760px, 100vw)" open={Boolean(logsFor)} onClose={() => setLogsFor(null)}>
         <QueryState loading={logs.isLoading} error={logs.error}><LogViewer value={logs.data?.logs ?? ''} filename={`${logsFor?.name}.log`} /></QueryState>
       </Drawer>
       <Modal

@@ -38,6 +38,8 @@ Thumbs.db
 # Host-only artifacts and dependency caches
 .pnpm-store/
 frontend/.pnpm-store/
+frontend/.env.production
+.oil-ui/
 certs/
 recipe/
 compose.override.yaml

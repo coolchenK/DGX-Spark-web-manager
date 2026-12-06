@@ -18,6 +18,9 @@ TEXT_GENERATION_PIPELINES = frozenset(
         "visual-question-answering",
     }
 )
+IMAGE_GENERATION_PIPELINES = frozenset(
+    {"text-to-image", "image-to-image", "unconditional-image-generation"}
+)
 IMAGE_INPUT_PIPELINES = frozenset(
     {"image-text-to-text", "visual-question-answering", "video-text-to-text"}
 )
@@ -33,6 +36,7 @@ RUNTIME_MULTIMODAL_PARAMETERS: dict[str, tuple[str, ...]] = {
     "vllm": ("mm_processor_kwargs", "media_io_kwargs"),
     "sglang": ("images_config", "use_audio_in_video"),
     "llama_cpp": (),
+    "basalt": (),
 }
 
 
@@ -72,6 +76,14 @@ def infer_model_capabilities(
     config: Mapping[str, Any] | None = None,
 ) -> list[str]:
     """Infer OpenAI-facing capabilities from local config and structured card metadata."""
+    from app.runtime.basalt import inspect_basalt_pack
+
+    basalt_info = inspect_basalt_pack(model_path)
+    if basalt_info is not None:
+        caps = ["chat", "completion"]
+        if basalt_info.get("has_vision"):
+            caps.extend(["image", "video"])
+        return caps
     if config is None:
         try:
             loaded = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
@@ -96,6 +108,8 @@ def infer_model_capabilities(
         return ["decision"]
 
     capabilities: list[str] = []
+    if pipelines.intersection(IMAGE_GENERATION_PIPELINES):
+        capabilities.append("image_generation")
     if any("causallm" in architecture for architecture in architectures) or any(
         "conditionalgeneration" in architecture for architecture in architectures
     ) or bool(pipelines.intersection(TEXT_GENERATION_PIPELINES)):
@@ -143,7 +157,8 @@ def merge_runtime_model_capabilities(
 
 def input_modalities(capabilities: Iterable[str]) -> list[str]:
     names = set(capabilities)
-    modalities = ["text"] if names.intersection({"chat", "completion", "decision"}) else []
+    text_caps = {"chat", "completion", "decision", "image_generation"}
+    modalities = ["text"] if names.intersection(text_caps) else []
     return [*modalities, *(item for item in MULTIMODAL_CAPABILITIES if item in names)]
 
 

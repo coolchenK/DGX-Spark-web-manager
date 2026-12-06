@@ -17,6 +17,7 @@ import type { FormItemProps } from 'antd'
 import type { ReactNode } from 'react'
 
 import type { DeploymentRecommendation, RecommendedValue, RuntimeName } from '../../api/types'
+import { formatBytes } from '../../utils/format'
 import { RecommendationSourceTag } from './RecommendationSourceTag'
 
 
@@ -42,6 +43,7 @@ function RecommendedField({
   recommended,
   editedFields,
   rules,
+  valueReadout,
   children,
 }: {
   name: string | string[]
@@ -50,6 +52,7 @@ function RecommendedField({
   recommended?: RecommendedValue
   editedFields: ReadonlySet<string>
   rules?: FormItemProps['rules']
+  valueReadout?: string
   children: ReactNode
 }) {
   return (
@@ -59,6 +62,7 @@ function RecommendedField({
       </Form.Item>
       <div className="recommendation-field-meta">
         <span className="recommendation-meta">
+          {valueReadout && <span className="recommendation-current-value tabular-num">{valueReadout}</span>}
           {recommended && <RecommendationSourceTag source={recommended.source} />}
           {recommended && <Tag>{confidenceLabels[recommended.confidence]}</Tag>}
           {editedFields.has(path) && <Tag color="gold">已手动修改</Tag>}
@@ -88,6 +92,11 @@ export function RecommendationStep({
   const field = (name: string) => recommendation?.fields[name]
   const generation = (name: string) => recommendation?.generation_defaults[name]
   const currentQuantization = Form.useWatch('quantization', { preserve: true }) as string | undefined
+  const currentMemoryFraction = Form.useWatch('memory_fraction', { preserve: true }) as number | undefined
+  const totalMemoryBytes = recommendation?.resource_snapshot?.total_bytes
+  const memoryReadout = typeof currentMemoryFraction === 'number'
+    ? `当前 ${Math.round(currentMemoryFraction * 100)}%${totalMemoryBytes ? ` · 约 ${formatBytes(totalMemoryBytes * currentMemoryFraction)}` : ''}`
+    : undefined
   const quantizationMethods = recommendation
     ? recommendation.runtime_capabilities.quantization_methods ?? []
     : ['auto']
@@ -235,7 +244,15 @@ export function RecommendationStep({
           <Select options={quantizationOptions} />
         </RecommendedField>
       </div>
-      <RecommendedField name="memory_fraction" path="memory_fraction" label="统一内存比例" recommended={field('memory_fraction')} editedFields={editedFields} rules={[{ required: true, type: 'number', min: 0.05, max: 0.98 }]}>
+      <RecommendedField
+        name="memory_fraction"
+        path="memory_fraction"
+        label="统一内存比例"
+        recommended={field('memory_fraction')}
+        editedFields={editedFields}
+        valueReadout={memoryReadout}
+        rules={[{ required: true, type: 'number', min: 0.05, max: 0.98 }]}
+      >
         <Slider min={0.05} max={0.98} step={0.01} tooltip={{ formatter: (value) => `${Math.round((value ?? 0) * 100)}%` }} />
       </RecommendedField>
       <Form.Item name="trust_remote_code" label="信任远程代码" valuePropName="checked">

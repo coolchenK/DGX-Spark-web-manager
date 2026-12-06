@@ -1,4 +1,4 @@
-import { LockOutlined, UserOutlined } from '@ant-design/icons'
+import { LockOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons'
 import { Alert, Button, Form, Input, Typography } from 'antd'
 import { useMutation } from '@tanstack/react-query'
 
@@ -33,13 +33,11 @@ export function LoginPage() {
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={login.isPending} block>登录</Button>
         </Form>
+        <div className="login-footnote">
+          <SafetyCertificateOutlined aria-hidden="true" />
+          <span>本地受控管理平面 · 启用会话认证与操作审计</span>
+        </div>
       </section>
-      <aside className="login-status" aria-label="产品能力">
-        <div className="login-status-kicker"><span>PRIVATE AI INFRASTRUCTURE</span></div>
-        <div><span>01</span><strong>模型资产</strong><small>发现本地缓存与 Hugging Face 模型</small></div>
-        <div><span>02</span><strong>推理实例</strong><small>统一管理 SGLang 与 vLLM 服务</small></div>
-        <div><span>03</span><strong>受控运维</strong><small>AI 诊断经过审核后才会执行</small></div>
-      </aside>
     </main>
   )
 }

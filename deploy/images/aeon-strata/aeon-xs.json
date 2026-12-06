@@ -1,0 +1,44 @@
+{
+  "exe": "/opt/strata/engine/strata",
+  "cwd": "/model",
+  "tokenizer": "/model/serve/tokenizer",
+  "model_name": "aeon3.8-flash-next-ultimate-nvfp4-xs",
+  "env": {"STRATA_PREFILL_NVFP4": "w4a8"},
+  "open_browser": false,
+  "drafting": "dflash2",
+  "parallel": 4,
+  "sampling": {
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 20,
+    "presence_penalty": 0.5,
+    "repetition_penalty": 1.0
+  },
+  "args": [
+    "--pack", "/model/pack",
+    "--native", "/model/dense.gguf",
+    "--native-dense-gguf", "/model/dense.gguf",
+    "--ple-gguf", "/model/ple-nvfp4.gguf",
+    "--expert-profile", "/model/expert-profile.bin",
+    "--expert-cache", "auto",
+    "--prefill", "auto:32768",
+    "--max-context", "131072",
+    "--kv", "int8",
+    "--kv-resident", "32768",
+    "--mmap-experts",
+    "--conversation-cache-mib", "4096",
+    "--vision"
+  ],
+  "vision": {
+    "exe": "/opt/strata/engine/strata-vision",
+    "mmproj": "/model/mmproj-Aeon3.8-Flash-Next-BF16.gguf",
+    "model": "/model/dense.gguf",
+    "gpu": true,
+    "max_tokens": 1024
+  },
+  "user_args": [
+    "--draft-model", "/model/strata/qwen3.8-flash-next-dflash2.strata1.q4_0-selq4.pack",
+    "--spec", "6",
+    "--draft-conf", "0.5"
+  ]
+}

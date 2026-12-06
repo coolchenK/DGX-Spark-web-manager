@@ -70,9 +70,22 @@ class DeploymentMemoryService:
     @staticmethod
     def _container_memory(container: Any) -> int | None:
         try:
-            stats = container.stats(stream=False)
-            value = (stats.get("memory_stats") or {}).get("usage")
-            return int(value) if isinstance(value, (int, float)) and value >= 0 else None
+            try:
+                stats = container.stats(stream=False, one_shot=True)
+            except TypeError:
+                stats = container.stats(stream=False)
+            memory_stats = stats.get("memory_stats") or {}
+            value = memory_stats.get("usage")
+            if not isinstance(value, (int, float)) or value < 0:
+                return None
+            detail = memory_stats.get("stats") or {}
+            # Exclude reclaimable file page cache (e.g. mmap reads) to count resident RAM.
+            file_cache = detail.get("file")
+            if not isinstance(file_cache, (int, float)) or file_cache < 0:
+                file_cache = detail.get("cache", 0)
+            if not isinstance(file_cache, (int, float)) or file_cache < 0:
+                file_cache = 0
+            return max(0, int(value - file_cache))
         except Exception:
             return None
 
@@ -114,12 +127,14 @@ class DeploymentMemoryService:
                 }
                 continue
             gpu_bytes = sum(gpu_usage.get(pid, 0) for pid in pids)
+            container_bytes = self._container_memory(container)
             if gpu_bytes > 0:
-                memory_used = gpu_bytes
+                # On GB10 unified memory, CUDA allocations and cgroup non-file RAM are disjoint.
+                memory_used = gpu_bytes + (container_bytes or 0)
                 source = "nvidia_smi"
-            elif container is not None:
-                memory_used = self._container_memory(container)
-                source = "container" if memory_used is not None else "unavailable"
+            elif container_bytes is not None:
+                memory_used = container_bytes
+                source = "container"
             else:
                 memory_used = None
                 source = "unavailable"

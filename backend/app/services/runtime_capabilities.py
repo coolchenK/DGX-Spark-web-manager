@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings
 
-RuntimeName = Literal["vllm", "sglang", "llama_cpp", "laya", "viggle"]
+RuntimeName = Literal["vllm", "sglang", "llama_cpp", "laya", "viggle", "basalt"]
 
 GENERATION_DEFAULTS = (
     "temperature",
@@ -66,6 +66,14 @@ CONSERVATIVE_MANIFESTS: dict[RuntimeName, dict[str, Any]] = {
         "generation_defaults": [], "quantization_methods": [],
         "quantization_mapping": {}, "speculative_methods": [],
         "method_mapping": {}, "speculative_transport": "none",
+    },
+    "basalt": {
+        "generation_defaults": list(GENERATION_DEFAULTS),
+        "quantization_methods": ["auto", "modelopt_fp4"],
+        "quantization_mapping": {"nvfp4": "modelopt_fp4"},
+        "speculative_methods": ["dflash", "mtp"],
+        "method_mapping": {"dflash": "dflash2", "mtp": "mtp"},
+        "speculative_transport": "flags",
     },
     "laya": {
         "generation_defaults": [], "quantization_methods": [],
@@ -417,7 +425,7 @@ class RuntimeCapabilityService:
                 return cached.model_copy(update={"image": image}, deep=True)
 
             try:
-                if runtime in {"llama_cpp", "laya", "viggle"}:
+                if runtime in {"llama_cpp", "laya", "viggle", "basalt"}:
                     capabilities = RuntimeCapabilities(
                         runtime=runtime,
                         image=image,

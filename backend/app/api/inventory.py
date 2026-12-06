@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.api.tasks import serialize_task
 from app.audit import record_audit
 from app.dependencies import Admin, CsrfAdmin, DbSession
+from app.image_schema import image_model_profile
 from app.models import Deployment, ModelAsset
 
 router = APIRouter(prefix="/api", tags=["inventory"])
@@ -119,6 +120,8 @@ def list_deployments(request: Request, db: DbSession, _: Admin) -> list[dict[str
             "name": item.name,
             "model_id": item.model_id,
             "runtime": item.runtime,
+            "image_studio": image_model_profile(item.config.get("model_path", ""))
+                if item.runtime == "viggle" else None,
             "container_id": item.container_id,
             "container_name": item.container_name,
             "endpoint_url": item.endpoint_url,

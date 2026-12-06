@@ -136,6 +136,48 @@ def _is_nvfp4_moe(model_path) -> bool:
     )
 
 
+def _needs_disable_prefill_cuda_graph(model_path: Path) -> bool:
+    """Whether the checkpoint triggers SGLang prefill CUDA graph shape errors.
+
+    SGLang hunyuan.py leaves Q/K flattened after QK-Norm, which fails FlashInfer
+    ragged-prefill checks during breakable prefill CUDA graph capture while
+    decode CUDA graphs remain healthy.
+    """
+    config = model_path / "config.json"
+    if not config.is_file():
+        return False
+    try:
+        payload = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    architectures = {str(name) for name in (payload.get("architectures") or [])}
+    is_hunyuan_dense = (
+        payload.get("model_type") == "hunyuan_v1_dense"
+        or "HunYuanDenseV1ForCausalLM" in architectures
+    )
+    return is_hunyuan_dense and bool(payload.get("use_qk_norm"))
+
+
+def _is_qwen4_moe(model_path: Path) -> bool:
+    """Whether the checkpoint is a Qwen4 multimodal MoE (qwen4_moe) model."""
+    config = model_path / "config.json"
+    if not config.is_file():
+        return False
+    try:
+        payload = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    architectures = {str(name) for name in (payload.get("architectures") or [])}
+    return (
+        payload.get("model_type") == "qwen4_moe"
+        or "Qwen4MoeForConditionalGeneration" in architectures
+    )
+
+
 def _ssd_stream_manifest(model_path: Path) -> dict[str, Any] | None:
     path = model_path / SSD_STREAM_MANIFEST
     if not path.is_file():
@@ -219,6 +261,19 @@ class SGLangAdapter(RuntimeAdapter):
         total = self.model_size(model_path)
         return max(total - _ssd_streamed_bytes(model_path), 0)
 
+    def kv_cache_budget(self, spec: DeploymentSpec) -> int | None:
+        model_path = self.validate(spec)
+        if not _is_qwen4_moe(model_path):
+            return None
+        # Qwen4-35B-A3B uses 3:1 GDN/QSA (10 full-attention layers, 2 KV heads,
+        # head_dim 256) with native FP4 KV cache (~7 KiB/token including MTP KV
+        # and FP8 QSA indexer) plus ~60 MiB per BF16 Mamba state slot.
+        pool_tokens = spec.max_total_tokens or spec.context_length
+        kv_bytes = pool_tokens * 7168
+        mamba_slots = max(spec.max_concurrency, 1) * MAMBA_STATE_SLOTS_PER_REQUEST
+        mamba_bytes = mamba_slots * 60 * 1024 * 1024
+        return kv_bytes + mamba_bytes
+
     def environment(self, spec: DeploymentSpec) -> dict[str, str]:
         # Use every host CPU core for tensor/linear-algebra work and model
         # loading. SGLang defaults to a fraction of the cores on ARM hosts.
@@ -238,6 +293,8 @@ class SGLangAdapter(RuntimeAdapter):
             cache_root = _hf_cache_root_from_container_path(draft_path) or cache_root
         env["HF_HOME"] = cache_root
         env["HF_HUB_CACHE"] = cache_root
+        # Keep dynamic trust_remote_code modules writable when /models is mounted read-only.
+        env["HF_MODULES_CACHE"] = "/tmp/hf-modules"
         if spec.image == SGLANG_ORNITH_DFLASH_IMAGE:
             # SGLang counts the closing </think> token in API reasoning usage.
             env["SGLANG_MAX_THINK_TOKENS"] = "8191"
@@ -327,9 +384,28 @@ class SGLangAdapter(RuntimeAdapter):
                     "--enable-multimodal",
                 ]
             )
-        elif spec.max_total_tokens is not None:
+        qwen4_moe = not ssd_stream and _is_qwen4_moe(resolved_model_path)
+        if qwen4_moe:
+            if spec.max_total_tokens is not None:
+                command.extend(["--max-total-tokens", str(spec.max_total_tokens)])
+            # Verified SGLang DGX Spark (GB10) recipe for Qwen4-35B-A3B.
+            command.extend(
+                [
+                    "--qsa-indexer-dtype",
+                    "fp8_e4m3",
+                    "--linear-attn-prefill-backend",
+                    "flashinfer",
+                    "--linear-attn-decode-backend",
+                    "flashinfer",
+                    "--mamba-ssm-dtype",
+                    "bfloat16",
+                    "--max-mamba-cache-size",
+                    str(spec.max_concurrency * MAMBA_STATE_SLOTS_PER_REQUEST),
+                ]
+            )
+        elif not ssd_stream and spec.max_total_tokens is not None:
             command.extend(["--max-total-tokens", str(spec.max_total_tokens)])
-        elif _is_hybrid_gdn(resolved_model_path):
+        elif not ssd_stream and _is_hybrid_gdn(resolved_model_path):
             command.extend(
                 [
                     "--mamba-radix-cache-strategy",
@@ -338,8 +414,38 @@ class SGLangAdapter(RuntimeAdapter):
                     str(spec.max_concurrency * MAMBA_STATE_SLOTS_PER_REQUEST),
                 ]
             )
+        hunyuan_qk_norm = not ssd_stream and _needs_disable_prefill_cuda_graph(
+            resolved_model_path
+        )
+        if hunyuan_qk_norm and spec.max_total_tokens is None:
+            # Cap the KV pool to 32K tokens (~2 GiB BF16 for 1.8B) so concurrent
+            # translation requests do not stall behind 2 slots while preventing
+            # runaway allocation if started with plenty of free unified memory.
+            kv_pool_tokens = min(32768, spec.context_length * max(spec.max_concurrency, 1))
+            command.extend(
+                [
+                    "--max-total-tokens",
+                    str(kv_pool_tokens),
+                    "--schedule-conservativeness",
+                    "0.3",
+                ]
+            )
         if spec.disable_cuda_graph:
             command.append("--disable-cuda-graph")
+        elif hunyuan_qk_norm:
+            # Start decode CUDA graphs at bs=2 so single-request decode pads M=1
+            # to M=2, avoiding GB10 cuBLASLt slow M=1 heuristics on FP8/BF16 GEMMs.
+            max_bs = max(2, spec.max_concurrency)
+            decode_bs = [str(bs) for bs in (2, 4, 8, 16, 32, 64) if bs <= max_bs]
+            if not decode_bs:
+                decode_bs = ["2"]
+            command.extend(
+                [
+                    "--disable-prefill-cuda-graph",
+                    "--cuda-graph-bs-decode",
+                    *decode_bs,
+                ]
+            )
         if not ssd_stream and _is_nvfp4_moe(resolved_model_path):
             command.extend(["--moe-runner-backend", "flashinfer_cutlass"])
         template, template_path = effective_chat_template(spec, resolved_model_path)
@@ -347,15 +453,19 @@ class SGLangAdapter(RuntimeAdapter):
             command.extend(
                 ["--chat-template", container_chat_template_path(model_path, template_path)]
             )
-        tool_call_parser = "auto" if ssd_stream else match_parser(
-            template, TOOL_CALL_PARSER_MARKERS
+        tool_call_parser = (
+            "qwen4"
+            if qwen4_moe
+            else ("auto" if ssd_stream else match_parser(template, TOOL_CALL_PARSER_MARKERS))
         )
         if tool_call_parser:
             command.extend(["--tool-call-parser", tool_call_parser])
         if tool_call_parser == "minicpm5":
             command.extend(["--dtype", "bfloat16"])
-        reasoning_parser = "auto" if ssd_stream else match_parser(
-            template, REASONING_PARSER_MARKERS
+        reasoning_parser = (
+            "qwen4"
+            if qwen4_moe
+            else ("auto" if ssd_stream else match_parser(template, REASONING_PARSER_MARKERS))
         )
         if reasoning_parser:
             command.extend(["--reasoning-parser", reasoning_parser])

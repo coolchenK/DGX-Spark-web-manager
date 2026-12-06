@@ -591,6 +591,10 @@ class RuntimeAdapter(ABC):
         del spec
         return []
 
+    def cpuset_cpus(self, spec: DeploymentSpec) -> str | None:
+        del spec
+        return None
+
     def ulimits(self, spec: DeploymentSpec) -> list[dict[str, int | str]]:
         del spec
         return []

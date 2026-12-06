@@ -213,6 +213,7 @@ def test_models_uses_profiled_sglang_capacity_and_reserves_output_tokens(client)
             },
         )
     )
+    respx.get("http://127.0.0.1:8001/server_info").mock(return_value=Response(404))
 
     response = client.get("/v1/models", headers={"Authorization": f"Bearer {key}"})
 

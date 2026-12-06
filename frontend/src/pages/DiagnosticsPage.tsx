@@ -1,8 +1,10 @@
 import { HistoryOutlined, PlusOutlined, RobotOutlined, SafetyCertificateOutlined, SendOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Empty, Form, Grid, Input, Select, Spin, Typography, message } from 'antd'
+import type { TextAreaRef } from 'antd/es/input/TextArea'
 import dayjs from 'dayjs'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 
 import { api } from '../api/client'
 import type { Deployment, OpsSession, OpsSessionSummary, OperationPlan, Provider, TaskRecord } from '../api/types'
@@ -18,6 +20,11 @@ interface ComposerValues {
 }
 
 const terminalTaskStatuses = new Set(['succeeded', 'failed', 'cancelled'])
+const quickPrompts = [
+  '排查整机 CPU 与统一内存占用异常',
+  '检查已停止或健康异常的容器日志',
+  '评估当前统一内存余量与模型加载建议',
+]
 
 function SessionList({
   sessions,
@@ -45,7 +52,12 @@ function SessionList({
           onClick={() => onSelect(session.id)}
           aria-current={selectedId === session.id ? 'page' : undefined}
         >
-          <span className="ops-session-title">{session.title}</span>
+          <div className="ops-session-head">
+            <span className="ops-session-title">{session.title}</span>
+            {['approval_required', 'pending', 'processing', 'failed'].includes(session.status) && (
+              <span className={`ops-session-dot is-${session.status}`} aria-hidden="true" />
+            )}
+          </div>
           <span className="ops-session-meta">
             <span>{session.deployment_name ?? session.provider_name ?? '全局'}</span>
             <time dateTime={session.updated_at}>{dayjs(session.updated_at).format('MM-DD HH:mm')}</time>
@@ -59,10 +71,15 @@ function SessionList({
 export function DiagnosticsPage() {
   const queryClient = useQueryClient()
   const screens = Grid.useBreakpoint()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [form] = Form.useForm<ComposerValues>()
+  const contentInputRef = useRef<TextAreaRef>(null)
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null)
   const [sessionDrawerOpen, setSessionDrawerOpen] = useState(false)
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null)
+  const targetSessionId = searchParams.get('session')
+  const targetPlanId = searchParams.get('plan')
+  const targetDeploymentId = searchParams.get('deployment')
 
   const providers = useQuery({ queryKey: ['providers'], queryFn: () => api.get<Provider[]>('/api/providers') })
   const deployments = useQuery({ queryKey: ['deployments'], queryFn: () => api.get<Deployment[]>('/api/deployments') })
@@ -134,6 +151,30 @@ export function DiagnosticsPage() {
   const enabledProviders = useMemo(() => providers.data?.filter((item) => item.enabled) ?? [], [providers.data])
   const selectedSummary = sessions.data?.find((item) => item.id === selectedSessionId)
   const busy = send.isPending || Boolean(pendingTaskId) || selectedSummary?.status === 'processing'
+  const pendingApprovalCount = (sessions.data ?? []).filter((item) => item.status === 'approval_required').length
+  const hasPendingApproval = Boolean(session.data?.plans.some((plan) => plan.status === 'pending'))
+
+  useEffect(() => {
+    if (selectedSessionId || enabledProviders.length !== 1) return
+    if (!form.getFieldValue('provider_id')) {
+      form.setFieldValue('provider_id', enabledProviders[0].id)
+    }
+  }, [enabledProviders, form, selectedSessionId])
+
+  useEffect(() => {
+    if ((!targetSessionId && !targetPlanId) || !sessions.data?.length) return
+    const matched = (targetSessionId && sessions.data.find((item) => item.id === targetSessionId))
+      || (targetDeploymentId && sessions.data.find((item) => item.deployment_id === targetDeploymentId && item.status === 'approval_required'))
+      || sessions.data.find((item) => item.status === 'approval_required')
+      || sessions.data[0]
+    if (!matched) return
+    setSelectedSessionId(matched.id)
+    const next = new URLSearchParams(searchParams)
+    next.delete('session')
+    next.delete('plan')
+    next.delete('deployment')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, sessions.data, setSearchParams, targetDeploymentId, targetPlanId, targetSessionId])
 
   const selectSession = (id: string) => {
     setSelectedSessionId(id)
@@ -144,6 +185,9 @@ export function DiagnosticsPage() {
     setSelectedSessionId(null)
     setSessionDrawerOpen(false)
     form.resetFields()
+    if (enabledProviders.length === 1) {
+      form.setFieldValue('provider_id', enabledProviders[0].id)
+    }
   }
   const sessionList = (
     <SessionList
@@ -159,20 +203,18 @@ export function DiagnosticsPage() {
     <div className="page-stack diagnostics-page">
       <PageHeader
         title="AI 运维助手"
-        description="基于实时设备状态分析问题；只读检查自动运行，变更命令逐项审批"
+        meta="只读自动采集 · 变更逐项审批"
         extra={(
           <>
-            {!screens.md && <Button icon={<HistoryOutlined />} onClick={() => setSessionDrawerOpen(true)}>历史会话</Button>}
-            <Button type="primary" icon={<PlusOutlined />} onClick={newSession}>新建会话</Button>
+            {!screens.md && (
+              <Button icon={<HistoryOutlined />} onClick={() => setSessionDrawerOpen(true)}>
+                历史会话
+                {pendingApprovalCount > 0 && <span className="ops-pending-pill">{pendingApprovalCount} 待审批</span>}
+              </Button>
+            )}
+            <Button type="default" icon={<PlusOutlined />} onClick={newSession}>新建会话</Button>
           </>
         )}
-      />
-      <Alert
-        type="info"
-        showIcon
-        icon={<SafetyCertificateOutlined />}
-        message="Shell 变更受审批与审计保护"
-        description="助手可自动采集只读证据；任何 Shell 命令必须显示完整命令、影响和回滚方式，并由管理员确认后执行。"
       />
       <section className="ops-workspace">
         {screens.md && (
@@ -208,7 +250,24 @@ export function DiagnosticsPage() {
             <div className="ops-new-session">
               <RobotOutlined />
               <h2>新建运维会话</h2>
-              <Typography.Text type="secondary">选择负责分析的在线 AI 服务。</Typography.Text>
+              <Typography.Text type="secondary">选择在线 AI 服务并描述问题，或点击下方常用排查快速填入。</Typography.Text>
+              <div className="ops-quick-prompts">
+                {quickPrompts.map((prompt) => (
+                  <Button
+                    key={prompt}
+                    size="small"
+                    onClick={() => {
+                      form.setFieldValue('content', prompt)
+                      if (!form.getFieldValue('provider_id') && enabledProviders.length > 0) {
+                        form.setFieldValue('provider_id', enabledProviders[0].id)
+                      }
+                      window.requestAnimationFrame(() => contentInputRef.current?.focus({ cursor: 'end' }))
+                    }}
+                  >
+                    {prompt}
+                  </Button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -220,7 +279,17 @@ export function DiagnosticsPage() {
                   <Select
                     loading={providers.isLoading}
                     options={enabledProviders.map((item) => ({ value: item.id, label: `${item.name} · ${item.default_model}` }))}
-                    placeholder="选择 Provider"
+                    labelRender={({ value }) => {
+                      const provider = enabledProviders.find((item) => item.id === value)
+                      if (!provider) return String(value ?? '')
+                      return (
+                        <span className="ops-provider-selected">
+                          <span>{provider.name}</span>
+                          <span className="ops-provider-model">{provider.default_model}</span>
+                        </span>
+                      )
+                    }}
+                    placeholder="选择在线 AI 服务"
                   />
                 </Form.Item>
                 <Form.Item name="deployment_id" label="目标部署（可选）">
@@ -235,6 +304,7 @@ export function DiagnosticsPage() {
             )}
             <Form.Item name="content" label="运维请求" rules={[{ required: true, whitespace: true, message: '请输入运维请求' }]}>
               <Input.TextArea
+                ref={contentInputRef}
                 autoSize={{ minRows: 3, maxRows: 7 }}
                 maxLength={10_000}
                 placeholder="描述异常现象或需要完成的运维目标（Enter 发送，Shift+Enter 换行）"
@@ -247,8 +317,20 @@ export function DiagnosticsPage() {
               />
             </Form.Item>
             <div className="ops-composer-actions">
-              <Typography.Text type="secondary">{busy ? '正在处理当前请求' : '所有变更操作均需审批'}</Typography.Text>
-              <Button aria-label="发送请求" type="primary" htmlType="submit" icon={<SendOutlined />} loading={send.isPending} disabled={busy}>发送请求</Button>
+              <span className="ops-safety-note">
+                <SafetyCertificateOutlined aria-hidden="true" />
+                <span>{busy ? '正在处理当前请求' : 'Shell 变更需经审批并记录审计'}</span>
+              </span>
+              <Button
+                aria-label="发送请求"
+                type={hasPendingApproval ? 'default' : 'primary'}
+                htmlType="submit"
+                icon={<SendOutlined />}
+                loading={send.isPending}
+                disabled={busy}
+              >
+                发送请求
+              </Button>
             </div>
           </Form>
         </main>

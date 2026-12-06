@@ -13,17 +13,17 @@ const labels: Record<string, string> = {
 
 export function StatusBadge({ status }: { status: string }) {
   const normalized = status?.toLowerCase() || 'unknown'
-  if (['healthy', 'running', 'succeeded', 'available', 'completed', 'active', 'answered'].includes(normalized)) {
-    return <Tag color="success" icon={<CheckCircleFilled />}>{labels[normalized] ?? status}</Tag>
+  if (['healthy', 'succeeded', 'available', 'completed', 'answered'].includes(normalized)) {
+    return <Tag bordered={false} className="status-badge status-badge-success" icon={<CheckCircleFilled />}>{labels[normalized] ?? status}</Tag>
   }
-  if (['queued', 'processing', 'executing'].includes(normalized)) {
-    return <Tag color="processing" icon={<SyncOutlined spin={normalized !== 'queued'} />}>{labels[normalized]}</Tag>
+  if (['running', 'active', 'queued', 'processing', 'executing'].includes(normalized)) {
+    return <Tag bordered={false} className="status-badge status-badge-processing" icon={<SyncOutlined spin={normalized !== 'queued'} />}>{labels[normalized] ?? status}</Tag>
   }
   if (['failed', 'unhealthy', 'cancelled', 'rejected'].includes(normalized)) {
-    return <Tag color="error" icon={<CloseCircleFilled />}>{labels[normalized] ?? status}</Tag>
+    return <Tag bordered={false} className="status-badge status-badge-error" icon={<CloseCircleFilled />}>{labels[normalized] ?? status}</Tag>
   }
   if (['paused', 'exited', 'stopped', 'pending', 'approval_required', 'needs_input'].includes(normalized)) {
-    return <Tag color="warning" icon={['pending', 'approval_required'].includes(normalized) ? <ClockCircleFilled /> : <WarningFilled />}>{labels[normalized]}</Tag>
+    return <Tag bordered={false} className="status-badge status-badge-warning" icon={['pending', 'approval_required'].includes(normalized) ? <ClockCircleFilled /> : <WarningFilled />}>{labels[normalized]}</Tag>
   }
-  return <Tag icon={<MinusCircleFilled />}>{labels[normalized] ?? status}</Tag>
+  return <Tag bordered={false} className="status-badge status-badge-neutral" icon={<MinusCircleFilled />}>{labels[normalized] ?? status}</Tag>
 }

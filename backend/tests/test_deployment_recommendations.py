@@ -1758,7 +1758,7 @@ def test_recommendation_endpoint_reports_invalid_provider_selection(
 @pytest.mark.parametrize("runtime", ["vllm", "sglang"])
 @pytest.mark.parametrize("has_head,supported", [(True, True), (True, False), (False, True)])
 def test_embedded_mtp_recommendation_requires_head_and_runtime_support(
-    settings, tmp_path, runtime, has_head, supported
+    settings, tmp_path, runtime, has_head, supported,
 ):
     database = Database(settings.database_url)
     database.create_schema()
@@ -1768,7 +1768,7 @@ def test_embedded_mtp_recommendation_requires_head_and_runtime_support(
     target = evidence(str(model_path), config={"max_position_embeddings": 262144})
     target = target.model_copy(update={"embedded_mtp_available": has_head})
     caps = capabilities(runtime=runtime).model_copy(
-        update={"speculative_methods": ["mtp"] if supported else []}
+        update={"speculative_methods": ["mtp"] if supported else []},
     )
     service = DeploymentRecommendationService(
         evidence_loader=FakeEvidenceLoader(target),
@@ -1776,7 +1776,7 @@ def test_embedded_mtp_recommendation_requires_head_and_runtime_support(
         resource_estimator=FakeEstimator(),
         draft_service=FakeDraftService([]),
         system_snapshot=lambda: {
-            "memory": {"total_bytes": 128 * GiB, "available_bytes": 100 * GiB}
+            "memory": {"total_bytes": 128 * GiB, "available_bytes": 100 * GiB},
         },
     )
     with database.session_factory() as db:

@@ -158,7 +158,7 @@ export function ModelsPage() {
   }, [models.data, filter])
   const deleteButton = (item: ModelAsset) => (
     <Tooltip title="删除模型">
-      <Button danger size="small" icon={<DeleteOutlined />} aria-label={`删除模型 ${item.name}`} onClick={() => openDelete(item)} />
+      <Button danger type="text" size="small" icon={<DeleteOutlined />} aria-label={`删除模型 ${item.name}`} onClick={() => openDelete(item)} />
     </Tooltip>
   )
   const sizeLabel = (item: ModelAsset) => (
@@ -166,18 +166,140 @@ export function ModelsPage() {
   )
   return (
     <div className="page-stack">
-      <PageHeader title="模型库" description="统一查看 Hugging Face 缓存、本地目录与部署关联" extra={<Button icon={<ReloadOutlined />} loading={scan.isPending} onClick={() => scan.mutate()}>扫描模型</Button>} />
-      <div className="filter-bar"><Input.Search allowClear placeholder="按名称或仓库筛选" value={filter} onChange={(event) => setFilter(event.target.value)} /></div>
+      <PageHeader
+        title="模型库"
+        meta={models.data ? `${data.length} 个模型家族` : undefined}
+        extra={(
+          <>
+            <Input.Search
+              className="workspace-toolbar-search"
+              allowClear
+              placeholder="按名称或仓库筛选"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+            <Button icon={<ReloadOutlined />} loading={scan.isPending} onClick={() => scan.mutate()}>扫描模型</Button>
+          </>
+        )}
+      />
       <QueryState loading={models.isLoading} error={models.error} empty={!data.length} onRetry={() => models.refetch()}>
-        <ResponsiveDataView data={data} rowKey="key" columns={[
-          { title: '模型家族', dataIndex: 'name', render: (_, item) => <div className="primary-cell"><strong>{item.name}</strong><small>{item.variants.length > 1 ? `${item.variants.length} 个相关变体已合并` : (item.primary.repository_id ?? item.primary.local_path)}</small><Space size={[2, 4]} wrap>{item.baseVariants.map((variant) => <Tag key={variant.id}>{variantLabel(variant, item.name)}</Tag>)}{item.draftVariants.map((variant) => <Tag color="blue" key={variant.id}>Draft · {variantLabel(variant, item.name)}</Tag>)}</Space></div> },
-          { title: '来源', dataIndex: 'source', width: 120, render: (_, item) => <Tag>{item.primary.source}</Tag> },
-          { title: '大小', dataIndex: 'size_bytes', width: 140, render: (_, item) => <Space direction="vertical" size={0}>{item.baseVariants.map((variant) => <span key={variant.id}>{variantLabel(variant, item.name)}: {sizeLabel(variant)}</span>)}{item.draftVariants.map((variant) => <Typography.Text type="secondary" key={variant.id}>Draft: {sizeLabel(variant)}</Typography.Text>)}</Space> },
-          { title: '能力', dataIndex: 'capabilities', render: (_, item) => <Space size={[2, 4]} wrap>{[...new Set(item.variants.flatMap((variant) => variant.capabilities))].map((value) => <Tag key={value}>{value}</Tag>)}</Space> },
-          { title: 'TPS', dataIndex: 'benchmark_tps', width: 180, render: (_, item) => familyBenchmark(item) },
-          { title: '状态', dataIndex: 'status', width: 100, render: (_, item) => <StatusBadge status={item.primary.status} /> },
-          { title: '', width: 180, render: (_, item) => <Space direction="vertical" size="small">{item.baseVariants.map((variant) => <Space size="small" key={variant.id}><Button size="small" icon={<RocketOutlined />} disabled={variant.status !== 'available'} onClick={() => navigate(`/deployments?model=${variant.id}`)}>部署 {variantLabel(variant, item.name)}</Button>{deleteButton(variant)}</Space>)}{item.draftVariants.map((variant) => <Space size="small" key={variant.id}><Tag color="blue">Draft · {variantLabel(variant, item.name)}</Tag>{deleteButton(variant)}</Space>)}</Space> },
-        ]} renderMobile={(item) => <div className="mobile-record"><Flex justify="space-between"><Space><AppstoreAddOutlined /><strong>{item.name}</strong></Space><StatusBadge status={item.primary.status} /></Flex><Typography.Text type="secondary">{item.variants.length > 1 ? `${item.variants.length} 个相关变体已合并` : (item.primary.repository_id ?? item.primary.local_path)}</Typography.Text><dl><div><dt>大小</dt><dd><Space direction="vertical" size={0}>{item.baseVariants.map((variant) => <span key={variant.id}>{variantLabel(variant, item.name)}: {sizeLabel(variant)}</span>)}{item.draftVariants.map((variant) => <Typography.Text type="secondary" key={variant.id}>Draft: {sizeLabel(variant)}</Typography.Text>)}</Space></dd></div><div><dt>TPS</dt><dd>{familyBenchmark(item)}</dd></div><div><dt>更新</dt><dd>{formatDate(item.primary.updated_at)}</dd></div></dl><Space direction="vertical" style={{ width: '100%' }}>{item.baseVariants.map((variant) => <Flex gap="small" key={variant.id}><Button block icon={<RocketOutlined />} disabled={variant.status !== 'available'} onClick={() => navigate(`/deployments?model=${variant.id}`)}>部署模型 {variantLabel(variant, item.name)}</Button>{deleteButton(variant)}</Flex>)}{item.draftVariants.map((variant) => <Flex align="center" justify="space-between" key={variant.id}><Tag color="blue">Draft · {variantLabel(variant, item.name)}</Tag>{deleteButton(variant)}</Flex>)}</Space></div>} />
+        <div className="workspace-surface">
+          <ResponsiveDataView data={data} rowKey="key" columns={[
+            {
+              title: '模型家族',
+              dataIndex: 'name',
+              render: (_, item) => {
+                const singleSource = item.primary.repository_id ?? item.primary.local_path
+                const subtitle = item.variants.length > 1
+                  ? `${item.variants.length} 个相关变体已合并`
+                  : (singleSource && singleSource !== item.name ? singleSource : null)
+                return (
+                  <div className="primary-cell">
+                    <strong>{item.name}</strong>
+                    {subtitle && <small>{subtitle}</small>}
+                    {(item.variants.length > 1 || item.draftVariants.length > 0) && (
+                      <div className="model-variants-inline">
+                        {item.baseVariants.map((variant) => <Tag bordered={false} className="meta-pill" key={variant.id}>{variantLabel(variant, item.name)}</Tag>)}
+                        {item.draftVariants.map((variant) => <Tag bordered={false} className="meta-pill meta-pill-draft" key={variant.id}>Draft · {variantLabel(variant, item.name)}</Tag>)}
+                      </div>
+                    )}
+                  </div>
+                )
+              },
+            },
+            { title: '来源', dataIndex: 'source', width: 96, render: (_, item) => <Tag bordered={false} className="meta-pill">{item.primary.source}</Tag> },
+            {
+              title: '大小',
+              dataIndex: 'size_bytes',
+              width: 164,
+              render: (_, item) => (
+                <Space direction="vertical" size={0} className="tabular-num nowrap-cell">
+                  {item.baseVariants.map((variant) => (
+                    <span key={variant.id}>{item.variants.length > 1 ? `${variantLabel(variant, item.name)}: ` : ''}{sizeLabel(variant)}</span>
+                  ))}
+                  {item.draftVariants.map((variant) => (
+                    <Typography.Text type="secondary" key={variant.id}>Draft: {sizeLabel(variant)}</Typography.Text>
+                  ))}
+                </Space>
+              ),
+            },
+            {
+              title: '能力',
+              dataIndex: 'capabilities',
+              width: 156,
+              render: (_, item) => (
+                <Space size={[4, 4]} wrap>
+                  {[...new Set(item.variants.flatMap((variant) => variant.capabilities))].map((value) => (
+                    <Tag bordered={false} className="meta-pill" key={value}>{value}</Tag>
+                  ))}
+                </Space>
+              ),
+            },
+            { title: 'TPS', dataIndex: 'benchmark_tps', width: 138, render: (_, item) => <span className="tabular-num nowrap-cell">{familyBenchmark(item)}</span> },
+            { title: '状态', dataIndex: 'status', width: 84, render: (_, item) => <StatusBadge status={item.primary.status} /> },
+            {
+              title: '操作',
+              width: 204,
+              render: (_, item) => (
+                <div className="model-action-stack">
+                  {item.baseVariants.map((variant) => (
+                    <div className="model-action-row" key={variant.id}>
+                      <Button size="small" icon={<RocketOutlined />} disabled={variant.status !== 'available'} onClick={() => navigate(`/deployments?model=${variant.id}`)}>
+                        部署 {variantLabel(variant, item.name)}
+                      </Button>
+                      {deleteButton(variant)}
+                    </div>
+                  ))}
+                  {item.draftVariants.map((variant) => (
+                    <div className="model-draft-chip" key={variant.id}>
+                      <span className="model-draft-chip-label">Draft · {variantLabel(variant, item.name)}</span>
+                      {deleteButton(variant)}
+                    </div>
+                  ))}
+                </div>
+              ),
+            },
+          ]} renderMobile={(item) => {
+            const singleSource = item.primary.repository_id ?? item.primary.local_path
+            const subtitle = item.variants.length > 1
+              ? `${item.variants.length} 个相关变体已合并`
+              : (singleSource && singleSource !== item.name ? singleSource : null)
+            return (
+              <div className="mobile-record">
+                <Flex justify="space-between" align="center" gap={8}><Space><AppstoreAddOutlined /><strong>{item.name}</strong></Space><StatusBadge status={item.primary.status} /></Flex>
+                {subtitle && <Typography.Text type="secondary">{subtitle}</Typography.Text>}
+                <dl>
+                  <div><dt>来源</dt><dd>{item.primary.source}</dd></div>
+                  <div><dt>大小</dt><dd><Space direction="vertical" size={0}>{item.baseVariants.map((variant) => <span key={variant.id}>{variantLabel(variant, item.name)}: {sizeLabel(variant)}</span>)}{item.draftVariants.map((variant) => <Typography.Text type="secondary" key={variant.id}>Draft: {sizeLabel(variant)}</Typography.Text>)}</Space></dd></div>
+                  <div><dt>TPS</dt><dd>{familyBenchmark(item)}</dd></div>
+                  <div><dt>更新</dt><dd>{formatDate(item.primary.updated_at)}</dd></div>
+                </dl>
+                <Space direction="vertical" style={{ width: '100%' }}>
+                  {item.baseVariants.map((variant) => (
+                    <Flex gap="small" key={variant.id}>
+                      <Button
+                        block
+                        icon={<RocketOutlined />}
+                        aria-label={`部署模型 ${variantLabel(variant, item.name)}`}
+                        disabled={variant.status !== 'available'}
+                        onClick={() => navigate(`/deployments?model=${variant.id}`)}
+                      >
+                        部署 {variantLabel(variant, item.name)}
+                      </Button>
+                      {deleteButton(variant)}
+                    </Flex>
+                  ))}
+                  {item.draftVariants.map((variant) => (
+                    <div className="model-draft-chip" key={variant.id}>
+                      <span className="model-draft-chip-label">Draft · {variantLabel(variant, item.name)}</span>
+                      {deleteButton(variant)}
+                    </div>
+                  ))}
+                </Space>
+              </div>
+            )
+          }} />
+        </div>
       </QueryState>
       <Modal
         title="永久删除模型"

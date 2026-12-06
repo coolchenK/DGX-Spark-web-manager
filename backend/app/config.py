@@ -76,7 +76,13 @@ class Settings(BaseSettings):
     )
     allowed_llama_cpp_images: str = "nvidia/cuda:12.9.0-devel-ubuntu24.04"
     allowed_laya_images: str = "dgx-local/laya:0.3.4-cu130"
-    allowed_viggle_images: str = "dgx-local/viggle-image:0.2.1-cu130"
+    allowed_basalt_images: str = (
+        "dgx-local/basalt:qwen4exp-6f472f6-cu130,dgx-local/basalt:latest"
+    )
+    allowed_viggle_images: str = (
+        "dgx-local/viggle-image:0.2.1-cu130,dgx-local/nitrofusion-image:0.1.0-cu130,"
+        "dgx-local/nitrofusion-image:0.1.1-cu130,dgx-local/qwen-image-turbo:1.0.0-cu130"
+    )
     llama_cpp_host_dir: Path = Path("/opt/llamacpp")
     llama_cpp_manager_dir: Path = Path("/llamacpp-runtime")
 
@@ -127,6 +133,10 @@ class Settings(BaseSettings):
     @property
     def viggle_images(self) -> set[str]:
         return self._csv_set(self.allowed_viggle_images)
+
+    @property
+    def basalt_images(self) -> set[str]:
+        return self._csv_set(self.allowed_basalt_images)
 
     @property
     def llama_cpp_images(self) -> set[str]:

@@ -78,8 +78,22 @@ AEON_MIXED_SPARK_DFLASH_BATCH_TOKENS = [
 ORCA_FLASH_REPOSITORY = "models--orcarouter--Qwen3.8-Flash-Next-Uncensored-NVFP4"
 ORCA_FLASH_REVISION = "cddc6ec5a218d26a81c57353dead52839c6ab2b9"
 ORCA_FLASH_PLE_BYTES = 102_400_491_520
-ORCA_FLASH_KV_BYTES = 8 * 1024**3
+ORCA_FLASH_KV_BYTES = 6 * 1024**3
 ORCA_FLASH_SPARK_IMAGE = "dgx-local/orcarouter-flash-next:v030-spark-20261010"
+ORCA_FLASH_GB10_IMAGE = "dgx-local/vllm-qwen4exp-gb10:v032-spark-mtp"
+ORCA_FLASH_V033_IMAGE = "dgx-local/vllm-qwen4exp-gb10:v033-orca-mtp-gcfix-20261115"
+ORCA_FLASH_IMAGES = {ORCA_FLASH_SPARK_IMAGE, ORCA_FLASH_GB10_IMAGE, ORCA_FLASH_V033_IMAGE}
+ORCA_FLASH_V033_SPLITTING_OPS = [
+    "vllm::unified_attention_with_output", "vllm::unified_mla_attention_with_output",
+    "vllm::mamba_mixer2", "vllm::mamba_mixer", "vllm::short_conv",
+    "vllm::qwen4_exp_ple_short_conv", "vllm::qwen4_exp_qsa_with_output",
+    "vllm::linear_attention", "vllm::qwen_gdn_attention_core",
+    "vllm::qwen_gdn_attention_core_fused_norm_packed", "vllm::gdn_attention_core_xpu",
+    "vllm::olmo_hybrid_gdn_full_forward", "vllm::sparse_attn_indexer",
+    "vllm::rocm_aiter_sparse_attn_indexer", "vllm::deepseek_v4_attention",
+    "vllm::hpc_rope_norm_forward", "vllm::unified_kv_cache_update",
+    "vllm::unified_mla_kv_cache_update", "vllm::ple_mmap_lookup_ids",
+]
 
 LONG_CONTEXT_FP8_KV_THRESHOLD = 131_072
 
@@ -162,8 +176,8 @@ class VllmAdapter(RuntimeAdapter):
 
     def validate(self, spec: DeploymentSpec) -> Path:
         path = super().validate(spec)
-        if _orca_mmap_checkpoint(path) or spec.image == ORCA_FLASH_SPARK_IMAGE:
-            if not _orca_mmap_checkpoint(path) or spec.image != ORCA_FLASH_SPARK_IMAGE:
+        if _orca_mmap_checkpoint(path) or spec.image in ORCA_FLASH_IMAGES:
+            if not _orca_mmap_checkpoint(path) or spec.image not in ORCA_FLASH_IMAGES:
                 raise ValueError("This Orca checkpoint requires its pinned Spark mmap runtime")
             _orca_ple_bytes(path)
         return path
@@ -173,14 +187,22 @@ class VllmAdapter(RuntimeAdapter):
         return total - _orca_ple_bytes(model_path) if _orca_mmap_checkpoint(model_path) else total
 
     def kv_cache_budget(self, spec: DeploymentSpec) -> int | None:
-        return ORCA_FLASH_KV_BYTES if spec.image == ORCA_FLASH_SPARK_IMAGE else None
+        return ORCA_FLASH_KV_BYTES if spec.image in ORCA_FLASH_IMAGES else None
 
     def environment(self, spec: DeploymentSpec) -> dict[str, str]:
         model_path = self.validate(spec)
         environment = {}
-        if spec.image == ORCA_FLASH_SPARK_IMAGE:
+        if spec.image in ORCA_FLASH_IMAGES:
             environment.update({"VLLM_USE_DEEP_GEMM": "0", "HF_HUB_OFFLINE": "1",
                                 "TRANSFORMERS_OFFLINE": "1"})
+        if spec.image == ORCA_FLASH_V033_IMAGE:
+            environment.update({
+                "VLLM_USE_V2_MODEL_RUNNER": "1", "VLLM_PLE_MMAP": "1",
+                "VLLM_PLE_MMAP_WORKERS": "32", "VLLM_PLE_MMAP_FAST_ROWS": "0",
+                "VLLM_PLE_MMAP_MADVISE": "random", "VLLM_PLE_MMAP_PREWARM": "0",
+                "VLLM_QSA_DET_TOPK": "1", "VLLM_QSA_DET_LIB": "/opt/llm/kernel-det/_C_det.so",
+                "VLLM_USE_FLASHINFER_SAMPLER": "1",
+            })
         if spec.image in AEON_MIXED_SPARK_IMAGES:
             environment["VLLM_USE_V2_MODEL_RUNNER"] = "1"
         if spec.image in AEON_MIXED_SPARK_OMNI_IMAGES:
@@ -223,6 +245,9 @@ class VllmAdapter(RuntimeAdapter):
     def entrypoint(self, spec: DeploymentSpec) -> list[str] | None:
         return [] if spec.image in AEON_MIXED_SPARK_IMAGES else None
 
+    def cpuset_cpus(self, spec: DeploymentSpec) -> str | None:
+        return "5-9,15-19" if spec.image == ORCA_FLASH_V033_IMAGE else None
+
     def command(self, spec: DeploymentSpec) -> list[str]:
         validated_model_path = self.validate(spec)
         model_path = self.container_model_path(spec)
@@ -250,27 +275,32 @@ class VllmAdapter(RuntimeAdapter):
         ]
         if spec.max_batched_tokens is not None:
             command.extend(["--max-num-batched-tokens", str(spec.max_batched_tokens)])
-        if spec.image == ORCA_FLASH_SPARK_IMAGE:
-            command.extend(
-                [
-                    "--tensor-parallel-size",
-                    "1",
-                    "--engram-config",
-                    '{"cpu_offload":true}',
-                    "--kv-cache-memory-bytes",
-                    str(ORCA_FLASH_KV_BYTES),
-                    "--kv-cache-dtype",
-                    "auto",
-                    "--enable-prefix-caching",
-                    "--enable-prompt-tokens-details",
-                    "--enable-chunked-prefill",
-                    "--mamba-cache-mode",
-                    "align",
-                    "--no-enable-flashinfer-autotune",
-                    "--compilation-config",
-                    '{"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[1,2,3,4,5,6,8,12,16,20]}',
-                ]
+        if spec.image in ORCA_FLASH_IMAGES:
+            is_v033 = spec.image == ORCA_FLASH_V033_IMAGE
+            compilation = (
+                {"cudagraph_mode": "PIECEWISE", "splitting_ops": ORCA_FLASH_V033_SPLITTING_OPS,
+                 "cudagraph_capture_sizes": [1, 2, 3, 4, 5, 6, 8, 12, 16, 20]}
+                if is_v033 else
+                {"cudagraph_mode": "FULL_DECODE_ONLY",
+                 "cudagraph_capture_sizes": [1, 2, 3, 4, 5, 6, 8, 12, 16, 20]}
             )
+            command.extend([
+                "--tensor-parallel-size", "1",
+                "--engram-config", '{"cpu_offload":true}',
+                "--kv-cache-memory-bytes", str(ORCA_FLASH_KV_BYTES),
+                "--kv-cache-dtype", "fp8_e4m3" if is_v033 else "auto",
+                "--enable-prefix-caching", "--enable-prompt-tokens-details",
+                "--enable-chunked-prefill", "--mamba-cache-mode", "align",
+                "--no-enable-flashinfer-autotune",
+                "--compilation-config", json.dumps(compilation, separators=(",", ":")),
+            ])
+            if is_v033:
+                command.extend([
+                    "--moe-backend", "b12x",
+                    "--linear-backend", "b12x",
+                    "--mamba-ssm-cache-dtype", "bfloat16",
+                    "--load-format", "safetensors",
+                ])
         if is_aeon_mixed:
             command.extend(
                 [
@@ -303,14 +333,14 @@ class VllmAdapter(RuntimeAdapter):
             )
         tool_call_parser = (
             "qwen3_coder"
-            if is_nemotron_h or is_aeon_mixed or spec.image == ORCA_FLASH_SPARK_IMAGE
+            if is_nemotron_h or is_aeon_mixed or spec.image in ORCA_FLASH_IMAGES
             else match_parser(template, TOOL_CALL_PARSER_MARKERS)
         )
         if tool_call_parser:
             command.extend(["--enable-auto-tool-choice", "--tool-call-parser", tool_call_parser])
         reasoning_parser = (
             "qwen3"
-            if is_aeon_mixed or spec.image == ORCA_FLASH_SPARK_IMAGE
+            if is_aeon_mixed or spec.image in ORCA_FLASH_IMAGES
             else "nemotron_v3"
             if is_nemotron_h
             else match_parser(template, REASONING_PARSER_MARKERS)
@@ -338,6 +368,9 @@ class VllmAdapter(RuntimeAdapter):
                 payload["model"] = require_draft_container_path(spec)
             if spec.speculative.num_speculative_tokens is not None:
                 payload["num_speculative_tokens"] = spec.speculative.num_speculative_tokens
+            if spec.image == ORCA_FLASH_V033_IMAGE and runtime_method == "mtp":
+                payload["draft_lm_head_quantization"] = "nvfp4"
+                payload["moe_backend"] = "auto"  # Orca's MTP experts remain BF16.
             if is_aeon_omni and runtime_method == "dflash":
                 required_tokens = 9 if is_aeon_0918 else 10
                 draft_tokens = spec.speculative.num_speculative_tokens

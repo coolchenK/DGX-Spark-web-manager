@@ -62,7 +62,7 @@ function ExistingAccessKeys() {
 export function GatewayPage() {
   return (
     <div className="page-stack">
-      <PageHeader title="API 网关与 AI 服务" description="通过 Magpie 统一管理 API 密钥、服务商、模型路由和调用记录" />
+      <PageHeader title="API 网关与 AI 服务" meta="Magpie 路由与密钥管理" />
       <MagpiePanel view="gateway" />
       <Collapse className="magpie-compatibility" items={[{
         key: 'existing-keys',

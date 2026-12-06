@@ -70,10 +70,28 @@ def uses_thinking_toggle(template_kwargs: Mapping[str, Any] | None) -> bool:
     return bool(_TOGGLE_TEMPLATE_KEYS.intersection(template_kwargs))
 
 
+_QWEN4_NATIVE_EFFORT_ALIASES = {
+    "none": "off",
+    "off": "off",
+    "false": "off",
+    "disabled": "off",
+    "minimal": "low",
+    "low": "low",
+    "medium": "high",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh",
+    "ultra": "xhigh",
+    "ultracode": "xhigh",
+    "extreme": "xhigh",
+}
+
+
 def resolve_reasoning(
     effort: Any,
     *,
     thinking_toggle: bool,
+    native_qwen4: bool = False,
 ) -> tuple[str | None, bool | None]:
     """Map a Responses reasoning effort onto gateway template controls.
 
@@ -90,6 +108,10 @@ def resolve_reasoning(
     if thinking_toggle:
         # MiniCPM-class models: on/off only, no intensity selection.
         return None, canonical not in {"none", "off", "false", "disabled"}
+
+    if native_qwen4:
+        mapped = _QWEN4_NATIVE_EFFORT_ALIASES.get(canonical)
+        return (mapped if mapped is not None else canonical), None
 
     resolved = _QWEN_EFFORT_ALIASES.get(canonical)
     if resolved is None:
@@ -415,6 +437,7 @@ def responses_to_chat_request(
     *,
     model: str,
     thinking_toggle: bool = False,
+    native_qwen4: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build a chat/completions body from a Responses request.
 
@@ -442,7 +465,7 @@ def responses_to_chat_request(
     reasoning = body.get("reasoning")
     effort = reasoning.get("effort") if isinstance(reasoning, Mapping) else None
     resolved_effort, enable_thinking = resolve_reasoning(
-        effort, thinking_toggle=thinking_toggle
+        effort, thinking_toggle=thinking_toggle, native_qwen4=native_qwen4
     )
     template_kwargs: dict[str, Any] = {}
     if resolved_effort is not None:

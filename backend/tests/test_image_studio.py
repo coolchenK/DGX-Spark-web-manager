@@ -113,7 +113,8 @@ def test_image_studio_authenticated_generation_and_worker_lane(authenticated_cli
 
 
 def test_image_request_limits_and_recipe():
-    assert SIGMAS[6] == [1, 0.9375, 0.875, 0.75, 0.5, 0.25]
+    assert SIGMAS[2] == [1.0, 0.5]
+    assert ImageRequest(prompt="test").steps == 2
     assert ImageRequest(prompt="test").dimensions() == (1024, 1024)
     w, h = ImageRequest(prompt="test").dimensions((4000, 100))
     assert w % 32 == h % 32 == 0 and w / h < 1.85
@@ -122,7 +123,6 @@ def test_image_request_limits_and_recipe():
         {"steps": 7},
         {"width": 1025},
         {"images": ["https://example.com/x"]},
-        {"images": ["data:image/png;base64,eA=="], "resolution": 2048},
         {"aspect_ratio": "custom", "width": 2816, "height": 2816},
         {"operation": "texture"},
         {"strength": float("nan")},
@@ -155,3 +155,73 @@ def test_learned_upscaling_dimensions_and_limits():
             ImageRequest(**values, **invalid)
     with pytest.raises(ValueError):
         ImageRequest(**values).dimensions((512,512))
+
+
+def test_image_profiles_default_steps_and_reject_wrong_model_requests(authenticated_client):
+    from app.image_schema import QWEN_TURBO_REPOSITORY
+    c = authenticated_client
+    c.app.state.task_engine.stop()
+    with c.app.state.database.session_factory() as db:
+        qwen = Deployment(name='Qwen Turbo', runtime='viggle', api_model_name='qwen-turbo',
+                          managed=True, status='running', endpoint_url='http://127.0.0.1:8124',
+                          config={'model_path': f'/models/{QWEN_TURBO_REPOSITORY}/snapshots/test'})
+        nitro = Deployment(name='Nitro', runtime='viggle', api_model_name='nitro',
+                           managed=True, status='running', endpoint_url='http://127.0.0.1:8125',
+                           config={
+                               'model_path': '/models/models--ChenDY--NitroFusion2/snapshots/test',
+                           })
+        db.add_all([qwen, nitro])
+        db.commit()
+        qid, nid = qwen.id, nitro.id
+    response = c.post('/api/images', json={'deployment_id': qid, 'prompt': 'test'})
+    assert response.status_code == 202, response.text
+    history = c.get('/api/images').json()
+    assert history[0]['request']['steps'] == 8
+    resp = c.post('/api/images', json={'deployment_id': qid, 'prompt': 'test', 'steps': 2})
+    assert resp.status_code == 422
+    resp = c.post('/api/images', json={'deployment_id': nid, 'prompt': 'test', 'steps': 8})
+    assert resp.status_code == 422
+    ref = 'data:image/png;base64,' + base64.b64encode(b'image').decode()
+    resp = c.post('/api/images', json={'deployment_id': nid, 'prompt': 'edit', 'images': [ref]})
+    assert resp.status_code == 422
+    assert c.post(f'/api/images/models/{nid}/activate').status_code == 409
+    c.delete('/api/tasks/' + response.json()['id'])
+    assert c.post(f'/api/images/models/{nid}/activate').status_code == 202
+    assert c.post('/api/images', json={'deployment_id': qid, 'prompt': 'test'}).status_code == 409
+
+
+def test_switch_stops_only_other_image_model_before_start(authenticated_client):
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+    c = authenticated_client
+    c.app.state.task_engine.stop()
+    session = c.app.state.database.session_factory
+    with session() as db:
+        rows = [
+            ('old-image', 'viggle', 'running'),
+            ('new-image', 'viggle', 'exited'),
+            ('ornith', 'vllm', 'running'),
+        ]
+        for name, runtime, state in rows:
+            db.add(Deployment(
+                name=name, runtime=runtime, api_model_name=name, managed=True,
+                status=state, endpoint_url='http://127.0.0.1:8124', config={}, container_id=name,
+            ))
+        db.commit()
+        target = db.scalar(select(Deployment).where(Deployment.name == 'new-image')).id
+    calls = []
+    def action(context, payload):
+        with session() as db:
+            d = db.get(Deployment, payload['deployment_id'])
+            calls.append((d.name, payload['action']))
+            d.status = 'running' if payload['action'] == 'start' else 'exited'
+            db.commit()
+    context = SimpleNamespace(check_control=lambda: None)
+    c.app.state.image_studio_service.activate(
+        context, {'deployment_id': target}, SimpleNamespace(action_handler=action),
+    )
+    assert calls == [('old-image', 'stop'), ('new-image', 'start')]
+    with session() as db:
+        assert len(list(db.scalars(select(Deployment)))) == 3
+        assert db.scalar(select(Deployment).where(Deployment.name == 'ornith')).status == 'running'

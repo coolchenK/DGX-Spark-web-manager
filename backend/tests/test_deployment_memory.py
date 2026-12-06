@@ -8,10 +8,11 @@ from app.services.deployment_memory import (
 
 
 class FakeContainer:
-    def __init__(self, pids, memory=0, status="running"):
+    def __init__(self, pids, memory=0, status="running", stats=None):
         self.pids = pids
         self.memory = memory
         self.attrs = {"State": {"Status": status}}
+        self._stats = stats or {}
 
     def reload(self):
         return None
@@ -20,7 +21,7 @@ class FakeContainer:
         return {"Titles": ["UID", "PID"], "Processes": [["1000", str(pid)] for pid in self.pids]}
 
     def stats(self, **_kwargs):
-        return {"memory_stats": {"usage": self.memory}}
+        return {"memory_stats": {"usage": self.memory, "stats": self._stats}}
 
 
 class FakeContainers:
@@ -70,7 +71,7 @@ def test_snapshot_attributes_gpu_process_memory_and_marks_stopped_instances():
         [deployment("running"), deployment("stopped", status="exited", container_id="other")]
     )
 
-    assert result["running"]["memory_used_bytes"] == 4608 * 1024 * 1024
+    assert result["running"]["memory_used_bytes"] == 4608 * 1024 * 1024 + 1234
     assert result["running"]["memory_source"] == "nvidia_smi"
     assert result["stopped"]["memory_used_bytes"] == 0
     assert result["stopped"]["memory_source"] == "stopped"
@@ -91,6 +92,27 @@ def test_snapshot_falls_back_to_container_memory_without_gpu_process():
     assert result["running"]["memory_source"] == "container"
 
 
+def test_snapshot_includes_cpu_offload_memory_and_excludes_file_cache():
+    gib = 1024 * 1024 * 1024
+    docker_client = SimpleNamespace(
+        containers=FakeContainers(
+            {
+                "container-1": FakeContainer(
+                    [101], memory=11 * gib, stats={"anon": 10 * gib, "file": 1 * gib}
+                )
+            }
+        )
+    )
+    service = DeploymentMemoryService(
+        docker_client,
+        command_runner=successful_runner("101, 512\n"),
+    )
+
+    result = service.snapshot([deployment("running")])
+
+    assert result["running"]["memory_used_bytes"] == 512 * 1024 * 1024 + 10 * gib
+    assert result["running"]["memory_source"] == "nvidia_smi"
+
 
 def test_snapshot_measures_live_container_even_when_database_status_is_stale():
     docker_client = SimpleNamespace(
@@ -105,7 +127,7 @@ def test_snapshot_measures_live_container_even_when_database_status_is_stale():
         [deployment("live", status="stopped", container_id="container-1")]
     )
 
-    assert result["live"]["memory_used_bytes"] == 4096 * 1024 * 1024
+    assert result["live"]["memory_used_bytes"] == 4096 * 1024 * 1024 + 1234
     assert result["live"]["memory_source"] == "nvidia_smi"
 
 

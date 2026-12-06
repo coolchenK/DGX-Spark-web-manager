@@ -24,16 +24,34 @@ import { type ThemeMode, useThemeStore } from '../stores/theme'
 
 
 const items = [
-  { key: '/', icon: <DashboardOutlined />, label: '系统概览' },
-  { key: '/deployments', icon: <DeploymentUnitOutlined />, label: '部署实例' },
-  { key: '/huggingface', icon: <CloudDownloadOutlined />, label: 'Hugging Face' },
-  { key: '/images', icon: <PictureOutlined />, label: '图片生成' },
-  { key: '/models', icon: <AppstoreOutlined />, label: '模型库' },
-  { key: '/gateway', icon: <ApiOutlined />, label: 'API 网关与 AI 服务' },
-  { key: '/diagnostics', icon: <RobotOutlined />, label: 'AI 运维助手' },
-  { key: '/tasks', icon: <UnorderedListOutlined />, label: '任务中心' },
-  { key: '/audit', icon: <AuditOutlined />, label: '日志与审计' },
-  { key: '/settings', icon: <SettingOutlined />, label: '系统设置' },
+  {
+    type: 'group' as const,
+    label: '运行与状态',
+    children: [
+      { key: '/', icon: <DashboardOutlined />, label: '系统概览' },
+      { key: '/deployments', icon: <DeploymentUnitOutlined />, label: '部署实例' },
+      { key: '/tasks', icon: <UnorderedListOutlined />, label: '任务中心' },
+    ],
+  },
+  {
+    type: 'group' as const,
+    label: '模型与创作',
+    children: [
+      { key: '/models', icon: <AppstoreOutlined />, label: '模型库' },
+      { key: '/huggingface', icon: <CloudDownloadOutlined />, label: 'Hugging Face' },
+      { key: '/images', icon: <PictureOutlined />, label: '图片生成' },
+    ],
+  },
+  {
+    type: 'group' as const,
+    label: '网关与运维',
+    children: [
+      { key: '/gateway', icon: <ApiOutlined />, label: 'API 网关与 AI 服务' },
+      { key: '/diagnostics', icon: <RobotOutlined />, label: 'AI 运维助手' },
+      { key: '/audit', icon: <AuditOutlined />, label: '日志与审计' },
+      { key: '/settings', icon: <SettingOutlined />, label: '系统设置' },
+    ],
+  },
 ]
 
 
@@ -109,36 +127,49 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <Layout className="app-layout">
       {!mobile && (
-        <Layout.Sider width={224} className="app-sider">
+        <Layout.Sider width={220} className="app-sider">
           <Brand />
           <nav aria-label="主导航">{menu}</nav>
           <div className="sider-foot">
-            <span className="connection-dot" aria-hidden="true" />
-            管理服务已连接
+            <div className="sider-status">
+              <span className="connection-dot" aria-hidden="true" />
+              <span>管理服务已连接</span>
+            </div>
+            <div className="sider-controls">
+              <Dropdown
+                trigger={['click']}
+                menu={{ items: [{ key: 'logout', label: '退出登录', onClick: signOut }] }}
+              >
+                <Button type="text" size="small" className="user-trigger">
+                  <Avatar size={22} icon={<UserOutlined />} />
+                  <Typography.Text ellipsis>{user?.username}</Typography.Text>
+                </Button>
+              </Dropdown>
+              <ThemeMenu />
+            </div>
           </div>
         </Layout.Sider>
       )}
       <Layout>
-        <Layout.Header className="app-header">
-          <Space size={8}>
-            {mobile && (
+        {mobile && (
+          <Layout.Header className="app-header">
+            <Space size={8}>
               <Button type="text" aria-label="打开导航" icon={<MenuOutlined />} onClick={() => setDrawerOpen(true)} />
-            )}
-            {mobile && <Brand />}
-          </Space>
-          <Space size={4}>
-            <ThemeMenu />
-            <Dropdown
-              trigger={['click']}
-              menu={{ items: [{ key: 'logout', label: '退出登录', onClick: signOut }] }}
-            >
-              <Button type="text" className="user-trigger">
-                <Avatar size={26} icon={<UserOutlined />} />
-                {!mobile && <Typography.Text>{user?.username}</Typography.Text>}
-              </Button>
-            </Dropdown>
-          </Space>
-        </Layout.Header>
+              <Brand />
+            </Space>
+            <Space size={4}>
+              <ThemeMenu />
+              <Dropdown
+                trigger={['click']}
+                menu={{ items: [{ key: 'logout', label: '退出登录', onClick: signOut }] }}
+              >
+                <Button type="text" className="user-trigger" aria-label="账号菜单">
+                  <Avatar size={24} icon={<UserOutlined />} />
+                </Button>
+              </Dropdown>
+            </Space>
+          </Layout.Header>
+        )}
         <Layout.Content className="app-content">{children}</Layout.Content>
       </Layout>
       <Drawer

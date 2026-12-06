@@ -1,6 +1,9 @@
+import json
+
 import httpx
 import pytest
 import respx
+import zstandard
 from app.api import gateway
 from app.models import Deployment
 
@@ -128,6 +131,85 @@ def test_unavailable_magpie_returns_bounded_error(client):
         mock.get("http://127.0.0.1:3425/v1/models").mock(side_effect=httpx.ConnectError("private"))
         response = client.get("/v1/models")
     assert response.status_code == 502 and "private" not in response.text
+
+
+@pytest.mark.parametrize("suffix", ["lite", "compact"])
+def test_legacy_response_subpaths_authenticate_before_forwarding(client, suffix):
+    enable(client)
+    with respx.mock() as mock:
+        response = client.post(
+            "/v1/responses/" + suffix, headers={"authorization": "Bearer dgx_bad"}
+        )
+        assert response.status_code == 401 and not mock.calls
+
+
+def test_legacy_lite_alias_streams_encoded_body_with_lite_header(authenticated_client):
+    client = authenticated_client
+    enable(client)
+    client.app.state.settings.magpie_gateway_key = "internal"
+    key = client.post("/api/keys", json={"name": "legacy"}).json()["key"]
+    body = zstandard.ZstdCompressor().compress(b'{"model":"gpt-6.2-astra","stream":true}')
+    with respx.mock() as mock:
+        route = mock.post("http://127.0.0.1:3425/v1/responses?x=1").respond(
+            200, content=b"data: [DONE]\n\n", headers={"content-type": "text/event-stream"}
+        )
+        res = client.post(
+            "/v1/responses/lite?x=1",
+            content=body,
+            headers={
+                "authorization": "Bearer " + key,
+                "content-encoding": "zstd",
+            },
+        )
+    assert res.status_code == 200 and "[DONE]" in res.text
+    req = route.calls.last.request
+    assert req.headers["authorization"] == "Bearer internal"
+    assert req.headers["x-openai-internal-codex-responses-lite"] == "true"
+    assert req.content == body and req.headers["content-encoding"] == "zstd"
+
+
+def test_gpt_compact_returns_sealed_checkpoint(client):
+    enable(client)
+    user = {"role": "user", "content": "Remember green"}
+    items = [user, {"role": "assistant", "content": "OK"}]
+    seal = {"type": "compaction", "encrypted_content": "opaque"}
+    event = {"type": "response.completed", "response": {"id": "r1", "output": [seal]}}
+    body = {"model": "zeroclover/gpt-6.2-sol", "input": items, "instructions": "test"}
+    with respx.mock() as mock:
+        route = mock.post("http://127.0.0.1:3425/v1/responses").respond(
+            200,
+            content=("data: " + json.dumps(event) + "\r\n\r\n").encode(),
+            headers={"content-type": "text/event-stream", "x-request-id": "rid"},
+        )
+        res = client.post(
+            "/v1/responses/compact",
+            headers={"Authorization": "Bearer native", "content-encoding": "zstd"},
+            content=zstandard.ZstdCompressor().compress(json.dumps(body).encode()),
+        )
+    req = route.calls.last.request
+    assert "content-encoding" not in req.headers
+    assert req.headers["authorization"] == "Bearer native"
+    assert json.loads(req.content) == {
+        **body,
+        "input": [*items, {"type": "compaction_trigger"}],
+        "stream": True,
+    }
+    assert res.status_code == 200 and res.headers["x-request-id"] == "rid"
+    assert res.json() == {"id": "r1", "object": "response.compaction", "output": [user, seal]}
+
+
+def test_compact_preserves_native_endpoint_and_rejects_partial_stream(client):
+    enable(client)
+    with respx.mock() as mock:
+        mock.post("http://127.0.0.1:3425/v1/responses/compact").respond(429, json={"error": "busy"})
+        mock.post("http://127.0.0.1:3425/v1/responses").respond(200, content=b"data: [DONE]\n\n")
+        for model, status in [("another/model", 429), ("gpt-6.2-astra", 502)]:
+            res = client.post(
+                "/v1/responses/compact",
+                json={"model": model, "input": "test"},
+                headers={"Authorization": "Bearer native"},
+            )
+            assert res.status_code == status
 
 
 def test_legacy_inference_is_authenticated_before_magpie(authenticated_client):

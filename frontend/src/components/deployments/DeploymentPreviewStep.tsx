@@ -37,6 +37,10 @@ function jsonPreview(value: unknown) {
   return JSON.stringify(value ?? {}, null, 2)
 }
 
+function isEmptyRecord(value: unknown): boolean {
+  return !value || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0)
+}
+
 
 export function DeploymentPreviewStep({
   preview,
@@ -102,7 +106,7 @@ export function DeploymentPreviewStep({
             key: 'chat-template',
             label: '对话模板',
             children: spec?.chat_template === 'qwen-fixed-v22.4'
-              ? <Tag color="green">Qwen Fixed v22.4</Tag>
+              ? <Tag color="orange">Qwen Fixed v22.4</Tag>
               : '模型内置',
           },
         ]} />
@@ -151,11 +155,15 @@ export function DeploymentPreviewStep({
       <div className="preview-section preview-split">
         <div>
           <Typography.Title level={5}>模型挂载</Typography.Title>
-          <pre><code>{jsonPreview(preview.mounts)}</code></pre>
+          {isEmptyRecord(preview.mounts)
+            ? <Typography.Text type="secondary">默认只读挂载本地模型目录，无额外挂载</Typography.Text>
+            : <pre><code>{jsonPreview(preview.mounts)}</code></pre>}
         </div>
         <div>
           <Typography.Title level={5}>网关默认值</Typography.Title>
-          <pre><code>{jsonPreview(preview.generation_defaults)}</code></pre>
+          {isEmptyRecord(preview.generation_defaults)
+            ? <Typography.Text type="secondary">沿用运行时默认生成参数</Typography.Text>
+            : <pre><code>{jsonPreview(preview.generation_defaults)}</code></pre>}
         </div>
       </div>
       <div className="preview-section">

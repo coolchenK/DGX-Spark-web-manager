@@ -3,6 +3,7 @@
 import base64
 import binascii
 import math
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -12,11 +13,34 @@ MAX_REQUEST_BYTES = 65 * 1024 * 1024
 MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 LORA_FILE = "Qwen-Image-2.1-viggle-turbo-v0.2.1-6step-lora-r256.safetensors"
 BASE_REVISION = "d26bb61231c349cf6b7896fa83353113880e1ba3"
+QWEN_TURBO_REPOSITORY = "models--abenzerps--Qwen-Image-2.1-Turbo-Quantized"
+QWEN_TURBO_IMAGE = "dgx-local/qwen-image-turbo:1.0.0-cu130"
+QWEN_TURBO_FILES = (
+    "qwen-image-2.1-turbo-NVFP4.safetensors",
+    "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+    "vae/qwen_image_2.1_vae_bf16.safetensors",
+)
+
+
+def image_model_profile(model_path: str) -> dict:
+    repository = Path(model_path).parent.parent.name
+    if repository == QWEN_TURBO_REPOSITORY:
+        return {"family": "qwen-turbo", "supports_edit": True, "default_steps": 8, "steps": [8]}
+    if repository == "models--ChenDY--NitroFusion2":
+        return {
+            "family": "nitro",
+            "supports_edit": False,
+            "default_steps": 2,
+            "steps": [1, 2, 3, 4],
+        }
+    return {"family": "viggle", "supports_edit": True, "default_steps": 2, "steps": [1, 2, 3, 4]}
+
+
 SIGMAS = {
+    1: [1.0],
+    2: [1.0, 0.5],
+    3: [1.0, 2 / 3, 1 / 3],
     4: [1.0, 0.75, 0.5, 0.25],
-    6: [1.0, 0.9375, 0.875, 0.75, 0.5, 0.25],
-    # The author's dense-text preset, explicitly documented in Known limitations.
-    8: [1.0, 0.9375, 0.875, 0.75, 0.625, 0.5, 0.25, 0.125],
 }
 
 
@@ -44,7 +68,7 @@ class ImageRequest(BaseModel):
 
     prompt: str = Field(min_length=1, max_length=4000)
     images: list[str] = Field(default_factory=list, max_length=3)
-    steps: Literal[4, 6, 8] = 6
+    steps: Literal[1, 2, 3, 4, 8] = 2
     seed: int | None = Field(default=None, ge=0, le=2**32 - 1)
     resolution: Literal[1024, 1536, 2048] = 1024
     aspect_ratio: Literal["auto", "1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "custom"] = (
@@ -85,12 +109,21 @@ class ImageRequest(BaseModel):
             if len(self.images) != 1:
                 raise ValueError("放大处理需要且仅支持一张源图")
             return self
-        area_limit = 1536**2 if self.images else 2048**2
-        if self.images and self.resolution == 2048:
-            raise ValueError("图片编辑支持 1024 或 1536 档")
+        area_limit = 2048**2
         if self.aspect_ratio == "custom" and self.width * self.height > area_limit:
             raise ValueError("自定义尺寸超出当前模式的像素上限")
         return self
+
+    def validate_model(self, model_path: str) -> None:
+        profile = image_model_profile(model_path)
+        if self.steps not in profile["steps"]:
+            raise ValueError(f"此模型支持的采样步数：{profile['steps']}")
+        if profile["family"] in {"nitro", "qwen-turbo"} and self.operation != "generate":
+            raise ValueError("此模型不支持旧版精修或超分操作")
+        if self.images and not profile["supports_edit"]:
+            raise ValueError("NitroFusion2 只支持文生图，请切换至 Qwen Image Turbo 使用图生图")
+        if profile["family"] == "viggle" and self.images and self.resolution == 2048:
+            raise ValueError("此模型的图片编辑支持 1024 或 1536 档")
 
     def dimensions(self, reference_size: tuple[int, int] | None = None) -> tuple[int, int]:
         if self.operation != "generate":

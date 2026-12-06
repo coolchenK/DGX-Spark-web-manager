@@ -1183,6 +1183,9 @@ class DeploymentService:
             run_options["security_opt"] = security_opt
         if ulimits:
             run_options["ulimits"] = ulimits
+        cpuset_cpus = adapter.cpuset_cpus(spec)
+        if cpuset_cpus:
+            run_options["cpuset_cpus"] = cpuset_cpus
         return client.containers.run(
             spec.image,
             entrypoint=adapter.entrypoint(spec),
@@ -1457,8 +1460,19 @@ class DeploymentService:
             if self._deployment_matches_spec(deployment, spec):
                 resolved = self.resolve_spec(db, spec)
                 # Adapter defaults can change without a change to the saved form.
-                command = self.adapter(resolved.runtime).command(resolved)
-                if (deployment.config or {}).get("command") == command:
+                resolved_adapter = self.adapter(resolved.runtime)
+                command = resolved_adapter.command(resolved)
+                entrypoint = resolved_adapter.entrypoint(resolved)
+                saved_contract = (deployment.config or {}).get("launch_contract")
+                saved_entrypoint = (
+                    saved_contract.get("entrypoint")
+                    if isinstance(saved_contract, Mapping)
+                    else None
+                )
+                if (
+                    (deployment.config or {}).get("command") == command
+                    and saved_entrypoint == entrypoint
+                ):
                     committed = deployment
             if committed is None:
                 resolved, preview = self._preflight(

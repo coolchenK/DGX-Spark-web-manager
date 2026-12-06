@@ -1,6 +1,7 @@
+import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from threading import Lock
+from threading import Event, Lock, Thread
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,6 +16,7 @@ from app.api.diagnostics import router as diagnostics_router
 from app.api.gateway import GatewayActivity, GatewayAuthError
 from app.api.gateway import router as gateway_router
 from app.api.huggingface import router as huggingface_router
+from app.api.image_share import router as image_share_router
 from app.api.images import router as images_router
 from app.api.inventory import router as inventory_router
 from app.api.ops_agent import router as ops_agent_router
@@ -29,9 +31,12 @@ from app.config import Settings
 from app.db import Database
 from app.models import SecretSetting
 from app.operations.executor import OperationExecutor
+from app.runtime.basalt import BasaltAdapter
 from app.runtime.laya import LayaAdapter
 from app.runtime.llama_cpp import LlamaCppAdapter
 from app.runtime.sglang import SGLangAdapter
+from app.runtime.strata import STRATA_IMAGE, StrataAdapter
+from app.runtime.tandem import TANDEM_IMAGE, TandemAdapter
 from app.runtime.viggle import ViggleAdapter
 from app.runtime.vllm import VllmAdapter
 from app.security import PasswordManager, SecretBox, SessionManager
@@ -120,7 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else resolve_provider_endpoint
     )
     ops_provider_client = OpsProviderClient(
-        secret_box, endpoint_resolver=provider_endpoint_resolver
+        secret_box, endpoint_resolver=provider_endpoint_resolver,
     )
     provider_service = ProviderService(secret_box, ops_provider_client)
     lazy_docker_client = _LazyDockerClient()
@@ -142,6 +147,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     deployment_service = DeploymentService(
         adapters={
+            "basalt": BasaltAdapter(
+                allowed_images=app_settings.basalt_images,
+                model_roots=app_settings.model_root_paths,
+            ),
+            "strata": StrataAdapter(
+                allowed_images={STRATA_IMAGE}, model_roots=app_settings.model_root_paths,
+            ),
+            "tandem": TandemAdapter(
+                allowed_images={TANDEM_IMAGE}, model_roots=app_settings.model_root_paths,
+            ),
             "viggle": ViggleAdapter(
                 allowed_images=app_settings.viggle_images,
                 model_roots=app_settings.model_root_paths,
@@ -229,6 +244,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return result
 
     task_engine.register("image.generate", image_studio_service.generate)
+    task_engine.register("image.activate", lambda context, payload: image_studio_service.activate(
+        context, payload, deployment_service,
+    ))
     task_engine.register("model.download", download_and_discover)
     task_engine.register("model.delete", model_lifecycle_service.delete_handler)
     task_engine.register("deployment.create", deployment_service.create_handler)
@@ -237,8 +255,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     task_engine.register("operation.execute", operation_executor.handler)
     task_engine.register("ops.respond", ops_orchestrator.handler)
 
+    def retry_unhealthy_until_stopped(stop: Event) -> None:
+        while not stop.wait(30):
+            try:
+                with database.session_factory() as db:
+                    discovery_service.retry_unhealthy_deployments(db, lazy_docker_client)
+            except Exception:
+                logging.getLogger(__name__).exception("Deployment health retry failed")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        stop_health_retry = Event()
+        health_retry = Thread(
+            target=retry_unhealthy_until_stopped, args=(stop_health_retry,), daemon=True
+        )
         task_engine_started = False
         try:
             database.create_schema()
@@ -258,9 +288,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             task_engine.start()
             task_engine_started = True
+            if app_settings.auto_discovery:
+                health_retry.start()
             yield
         finally:
             try:
+                stop_health_retry.set()
+                if health_retry.is_alive():
+                    health_retry.join()
                 if task_engine_started:
                     task_engine.stop()
             finally:
@@ -335,6 +370,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(tasks_router)
     app.include_router(huggingface_router)
     app.include_router(images_router)
+    app.include_router(image_share_router)
     app.include_router(deployments_router)
     app.include_router(gateway_router)
     app.include_router(providers_router)

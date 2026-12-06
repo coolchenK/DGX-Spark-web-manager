@@ -39,18 +39,16 @@ export function MagpiePanel({ view }: { view: 'gateway' | 'providers' }) {
   return (
     <section className="magpie-panel" aria-label={view === 'gateway' ? 'Magpie 网关管理' : 'Magpie 服务商管理'}>
       <div className="magpie-toolbar">
-        <Space wrap>
+        <div className="magpie-toolbar-left">
           <strong>Magpie</strong>
-          <Tag color={error ? 'error' : loaded ? 'success' : 'processing'}>{error ? '连接异常' : loaded ? '已连接' : '连接中'}</Tag>
+          <Tag bordered={false} color={error ? 'error' : loaded ? 'success' : 'processing'}>{error ? '连接异常' : loaded ? '已连接' : '连接中'}</Tag>
+          <Typography.Text type="secondary">API Base URL</Typography.Text>
+          <Typography.Text code copyable>{`${window.location.origin}/v1`}</Typography.Text>
+        </div>
+        <Space wrap size={8}>
+          <Button size="small" icon={<ReloadOutlined aria-hidden />} onClick={reload}>重新加载</Button>
+          <Button size="small" icon={<ExportOutlined aria-hidden />} href={src} target="_blank" rel="noopener noreferrer">在新窗口打开</Button>
         </Space>
-        <Space wrap>
-          <Button icon={<ReloadOutlined aria-hidden />} onClick={reload}>重新加载</Button>
-          <Button icon={<ExportOutlined aria-hidden />} href={src} target="_blank" rel="noopener noreferrer">在新窗口打开</Button>
-        </Space>
-      </div>
-      <div className="magpie-endpoint">
-        <Typography.Text type="secondary">API Base URL</Typography.Text>
-        <Typography.Text code copyable>{`${window.location.origin}/v1`}</Typography.Text>
       </div>
       <div className="magpie-frame-wrap" aria-busy={!loaded && !error}>
         {error ? (

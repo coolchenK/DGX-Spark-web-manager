@@ -17,6 +17,40 @@ from app.services.discovery import (
 from sqlalchemy import select
 
 
+def test_failed_startup_probe_recovers_only_after_live_container_is_ready(settings, monkeypatch):
+    from unittest.mock import Mock
+
+    database = Database(settings.database_url)
+    database.create_schema()
+    service = DiscoveryService(settings.model_root_paths)
+    docker_client = Mock()
+    attrs = {"Id": "cold", "Config": {"Image": "vllm/test"}, "State": {"Status": "exited"}}
+    docker_client.containers.get.return_value.attrs = attrs
+    probe = Mock(side_effect=[
+        {"health": "unhealthy"},
+        {"health": "healthy", "api_model_name": "qwen"},
+    ])
+    monkeypatch.setattr(service, "_probe", probe)
+    with database.session_factory() as db:
+        row = Deployment(
+            name="Qwen", runtime="vllm", container_id="cold", status="running",
+            health="unhealthy", endpoint_url="http://127.0.0.1:8000", api_model_name="qwen",
+        )
+        db.add(row)
+        db.commit()
+        service.retry_unhealthy_deployments(db, docker_client)
+        probe.assert_not_called()
+        attrs["State"]["Status"] = "running"
+        service.retry_unhealthy_deployments(db, docker_client)
+        db.refresh(row)
+        assert row.health == "unhealthy"
+        service.retry_unhealthy_deployments(db, docker_client)
+        db.refresh(row)
+        assert row.health == "healthy" and row.last_checked_at is not None
+        service.retry_unhealthy_deployments(db, docker_client)
+        assert probe.call_count == 2
+
+
 def test_parse_hugging_face_cache_repository():
     assert (
         parse_hf_cache_repository(

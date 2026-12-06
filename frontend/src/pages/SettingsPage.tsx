@@ -1,6 +1,6 @@
 import { CheckCircleOutlined, DeleteOutlined, MoonOutlined, SafetyCertificateOutlined, SunOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Form, Input, Modal, Radio, Space, Tag, Typography, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Radio, Space, Tag, Typography, message } from 'antd'
 import { useState } from 'react'
 
 import { api } from '../api/client'
@@ -63,38 +63,58 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="page-stack">
-      <PageHeader title="系统设置" description="管理界面偏好与当前运行环境" />
+    <div className="page-stack settings-page">
+      <PageHeader title="系统设置" meta="DGX Spark Web Manager · ARM64" />
 
-      <section className="settings-section">
-        <div><h2>外观</h2><p>主题偏好会保存在当前浏览器。</p></div>
-        <Radio.Group value={mode} onChange={(event) => setMode(event.target.value as ThemeMode)}>
-          <Radio.Button value="light"><SunOutlined /> 浅色</Radio.Button>
-          <Radio.Button value="dark"><MoonOutlined /> 深色</Radio.Button>
-          <Radio.Button value="system">跟随系统</Radio.Button>
-        </Radio.Group>
-      </section>
+      <div className="settings-group">
+        <section className="settings-section">
+          <div><h2>外观</h2><p>主题偏好保存在当前浏览器。</p></div>
+          <Radio.Group value={mode} onChange={(event) => setMode(event.target.value as ThemeMode)}>
+            <Radio.Button value="light"><SunOutlined /> 浅色</Radio.Button>
+            <Radio.Button value="dark"><MoonOutlined /> 深色</Radio.Button>
+            <Radio.Button value="system">跟随系统</Radio.Button>
+          </Radio.Group>
+        </section>
 
-      <section className="settings-section settings-secret">
-        <div>
-          <h2>Hugging Face 访问</h2>
-          <p>{settings.data?.huggingface.token_configured ? 'Token 已加密配置，可访问私有或受限模型。' : '当前仅能访问公开模型。'}</p>
-          <Typography.Text type="secondary">缓存：{settings.data?.huggingface.cache_dir ?? '加载中'}</Typography.Text>
+        <section className="settings-section settings-secret">
+          <div>
+            <h2>Hugging Face 访问</h2>
+            <p>{settings.data?.huggingface.token_configured ? 'Token 已加密配置，可访问私有或受限模型。' : '当前仅能访问公开模型。'}</p>
+            <Typography.Text type="secondary">缓存：{settings.data?.huggingface.cache_dir ?? '加载中'}</Typography.Text>
+          </div>
+          <Form layout="inline" onFinish={(values) => updateToken.mutate(values.token)}>
+            <Form.Item name="token" rules={[{ required: true, message: '请输入 Token' }]}><Input.Password placeholder="hf_..." autoComplete="off" /></Form.Item>
+            <Button htmlType="submit" type="primary" loading={updateToken.isPending}>保存</Button>
+            {settings.data?.huggingface.token_configured && <Button danger loading={updateToken.isPending} onClick={() => updateToken.mutate(null)}>清除</Button>}
+          </Form>
+        </section>
+
+        <section className="settings-section">
+          <div><h2>安全边界</h2><p>管理服务启用会话、CSRF、密钥加密与操作审计。</p></div>
+          <Space wrap size={6}>
+            <Tag bordered={false} className="status-badge status-badge-success" icon={<CheckCircleOutlined />}>HttpOnly 会话</Tag>
+            <Tag bordered={false} className="status-badge status-badge-success" icon={<CheckCircleOutlined />}>CSRF 防护</Tag>
+            <Tag bordered={false} className="status-badge status-badge-success" icon={<SafetyCertificateOutlined />}>AI 操作审批</Tag>
+          </Space>
+        </section>
+      </div>
+
+      <section className="workspace-surface">
+        <div className="section-heading">
+          <div className="section-heading-copy"><h2>运行环境</h2><p>由服务端实时检测</p></div>
         </div>
-        <Form layout="inline" onFinish={(values) => updateToken.mutate(values.token)}>
-          <Form.Item name="token" rules={[{ required: true, message: '请输入 Token' }]}><Input.Password placeholder="hf_..." autoComplete="off" /></Form.Item>
-          <Button htmlType="submit" type="primary" loading={updateToken.isPending}>保存</Button>
-          {settings.data?.huggingface.token_configured && <Button danger loading={updateToken.isPending} onClick={() => updateToken.mutate(null)}>清除</Button>}
-        </Form>
-      </section>
-
-      <section className="settings-section">
-        <div><h2>安全边界</h2><p>管理服务启用会话、CSRF、密钥加密和操作审计。</p></div>
-        <Space wrap>
-          <Tag icon={<CheckCircleOutlined />} color="success">HttpOnly 会话</Tag>
-          <Tag icon={<CheckCircleOutlined />} color="success">CSRF 防护</Tag>
-          <Tag icon={<SafetyCertificateOutlined />} color="success">AI 操作审批</Tag>
-        </Space>
+        <QueryState loading={system.isLoading} error={system.error}>
+          {system.data && (
+            <dl className="settings-env-grid">
+              <div><dt>主机名</dt><dd className="mono-text">{system.data.hostname}</dd></div>
+              <div><dt>架构</dt><dd>{system.data.architecture}</dd></div>
+              <div><dt>操作系统</dt><dd>{system.data.os}</dd></div>
+              <div><dt>内核</dt><dd className="mono-text">{system.data.kernel}</dd></div>
+              <div><dt>GPU</dt><dd>{system.data.gpus[0]?.name ?? '未检测到'}</dd></div>
+              <div><dt>驱动</dt><dd className="mono-text">{system.data.gpus[0]?.driver_version ?? '不支持'}</dd></div>
+            </dl>
+          )}
+        </QueryState>
       </section>
 
       <section className="settings-danger">
@@ -105,23 +125,6 @@ export function SettingsPage() {
         </div>
         <Button danger icon={<DeleteOutlined />} aria-label="清除告警与诊断信息" onClick={openClearDialog}>清除告警与诊断信息</Button>
       </section>
-
-      <section className="content-section">
-        <div className="section-heading"><div><h2>运行环境</h2><p>由服务端实时检测</p></div></div>
-        <QueryState loading={system.isLoading} error={system.error}>
-          {system.data && (
-            <Descriptions bordered size="small" column={{ xs: 1, sm: 2 }} items={[
-              { key: 'host', label: '主机名', children: system.data.hostname },
-              { key: 'arch', label: '架构', children: system.data.architecture },
-              { key: 'os', label: '操作系统', children: system.data.os },
-              { key: 'kernel', label: '内核', children: system.data.kernel },
-              { key: 'gpu', label: 'GPU', children: system.data.gpus[0]?.name ?? '未检测到' },
-              { key: 'driver', label: '驱动', children: system.data.gpus[0]?.driver_version ?? '不支持' },
-            ]} />
-          )}
-        </QueryState>
-      </section>
-      <Typography.Text type="secondary">DGX Spark Web Manager · ARM64 native</Typography.Text>
 
       <Modal
         title="清除告警与诊断信息"

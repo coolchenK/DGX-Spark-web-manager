@@ -1,4 +1,6 @@
+import base64
 import json
+import shutil
 import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Mapping
@@ -37,7 +39,7 @@ from app.gateway.responses_stream import (
     ResponsesStreamTranslator,
     parse_chat_sse_frames,
 )
-from app.models import ApiKey, Deployment, RequestMetric
+from app.models import ApiKey, Deployment, RequestMetric, TaskRecord
 from app.runtime.base import QWEN_FIXED_CHAT_TEMPLATE_PROFILE, GenerationDefaults
 from app.security import hash_api_key
 from app.services.model_capabilities import (
@@ -258,7 +260,68 @@ def requested_multimodal_runtime(body: Mapping[str, Any]) -> str | None:
     return None
 
 
+_QWEN4_NATIVE_EFFORT_ALIASES = {
+    "none": "off",
+    "off": "off",
+    "false": "off",
+    "disabled": "off",
+    "minimal": "low",
+    "low": "low",
+    "medium": "high",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "xhigh",
+    "ultra": "xhigh",
+    "ultracode": "xhigh",
+    "extreme": "xhigh",
+}
+
+_QWEN4_NON_THINKING_DEFAULTS = {
+    "temperature": 0.7,
+    "top_p": 0.8,
+    "presence_penalty": 1.5,
+}
+
+
+def _is_qwen4_native_deployment(deployment: Deployment) -> bool:
+    config = deployment.config if isinstance(deployment.config, Mapping) else {}
+    spec = config.get("spec") if isinstance(config.get("spec"), Mapping) else {}
+    compatibility = config.get("compatibility")
+    architectures = (
+        compatibility.get("architectures", []) if isinstance(compatibility, Mapping) else []
+    )
+    return (
+        spec.get("chat_template") in {None, "model"}
+        and isinstance(architectures, list)
+        and "Qwen4MoeForConditionalGeneration" in architectures
+    )
+
+
+def _is_qwen4_thinking_disabled(body: Mapping[str, Any]) -> bool:
+    effort = body.get("reasoning_effort")
+    if isinstance(effort, str) and effort.strip().lower() in {"off", "none", "false", "disabled"}:
+        return True
+    tk = body.get("chat_template_kwargs")
+    if isinstance(tk, Mapping):
+        if tk.get("enable_thinking") is False:
+            return True
+        tk_eff = tk.get("reasoning_effort")
+        if isinstance(tk_eff, str) and tk_eff.strip().lower() in {
+            "off", "none", "false", "disabled",
+        }:
+            return True
+    thinking = body.get("thinking")
+    if (
+        isinstance(thinking, Mapping)
+        and str(thinking.get("type") or "").strip().lower() == "disabled"
+    ):
+        return True
+    return False
+
+
 def deployment_reasoning_levels(deployment: Deployment) -> tuple[str, ...]:
+    if _is_qwen4_native_deployment(deployment):
+        return ("low", "high", "xhigh")
     config = deployment.config if isinstance(deployment.config, Mapping) else {}
     spec = config.get("spec") if isinstance(config.get("spec"), Mapping) else {}
     compatibility = config.get("compatibility")
@@ -282,6 +345,30 @@ def normalize_reasoning_effort(
 ) -> dict[str, Any]:
     """Translate standard reasoning_effort to model-compatible template fields."""
     normalized = dict(body)
+    if _is_qwen4_native_deployment(deployment):
+        effort = normalized.get("reasoning_effort")
+        template_kwargs = normalized.get("chat_template_kwargs")
+        template_kwargs = dict(template_kwargs) if isinstance(template_kwargs, Mapping) else {}
+        if isinstance(effort, str):
+            canonical = effort.strip().lower()
+            mapped = _QWEN4_NATIVE_EFFORT_ALIASES.get(canonical, canonical)
+            normalized["reasoning_effort"] = mapped
+            if "reasoning_effort" in template_kwargs:
+                template_kwargs["reasoning_effort"] = mapped
+            if mapped == "off":
+                template_kwargs.pop("enable_thinking", None)
+        elif isinstance(template_kwargs.get("reasoning_effort"), str):
+            canonical = template_kwargs["reasoning_effort"].strip().lower()
+            mapped = _QWEN4_NATIVE_EFFORT_ALIASES.get(canonical, canonical)
+            template_kwargs["reasoning_effort"] = mapped
+            if mapped == "off":
+                template_kwargs.pop("enable_thinking", None)
+        if template_kwargs:
+            normalized["chat_template_kwargs"] = template_kwargs
+        elif "chat_template_kwargs" in normalized and not template_kwargs:
+            normalized.pop("chat_template_kwargs", None)
+        return normalized
+
     aliases = (
         {
             "high": "xhigh",
@@ -358,11 +445,17 @@ def deployment_context_limits(deployment: Deployment) -> dict[str, int | None]:
                 timeout=RUNTIME_CAPACITY_PROBE_TIMEOUT_SECONDS,
                 trust_env=False,
             ) as client:
-                response = client.get(
-                    f"{deployment.endpoint_url.rstrip('/')}/get_server_info"
-                )
-                response.raise_for_status()
-                payload = response.json()
+                payload = None
+                for info_path in ("/server_info", "/get_server_info"):
+                    try:
+                        response = client.get(
+                            f"{deployment.endpoint_url.rstrip('/')}{info_path}"
+                        )
+                        response.raise_for_status()
+                        payload = response.json()
+                        break
+                    except (httpx.HTTPError, ValueError):
+                        continue
         except (httpx.HTTPError, ValueError):
             payload = None
         if isinstance(payload, Mapping):
@@ -894,10 +987,13 @@ async def _dispatch_proxy(
         normalized_body,
         deployment=deployment,
     )
+    effective_defaults = dict(defaults)
+    if _is_qwen4_native_deployment(deployment) and _is_qwen4_thinking_disabled(normalized_body):
+        effective_defaults.update(_QWEN4_NON_THINKING_DEFAULTS)
     merged_body, applied = merge_generation_defaults(
         endpoint,
         normalized_body,
-        defaults,
+        effective_defaults,
         supported=supported,
     )
     if applied:
@@ -1164,6 +1260,7 @@ async def _dispatch_responses(
                 not deployment_reasoning_levels(deployment)
                 and uses_thinking_toggle(spec.get("chat_template_kwargs"))
             ),
+            native_qwen4=_is_qwen4_native_deployment(deployment),
         )
     except ResponsesTranslationError as exc:
         return openai_error(str(exc), status_code=400)
@@ -1293,6 +1390,247 @@ def retrieve_response(response_id: str, _: GatewayKey, db: GatewayDb) -> Any:
         "persist responses; resend the full conversation instead.",
         status_code=404,
     )
+
+
+IMAGE_TASK_POLL_SECONDS = 0.5
+IMAGE_TASK_TIMEOUT_SECONDS = 300.0
+IMAGE_MODEL_START_TIMEOUT_SECONDS = 300.0
+
+
+def _align_image_size(value: int) -> int:
+    return max(512, min(2816, (value + 31) // 32 * 32))
+
+
+def _sniff_image_mime(raw: bytes) -> str | None:
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def _image_data_url(raw: bytes, declared: str | None) -> str:
+    allowed_mimes = {"image/png", "image/jpeg", "image/webp"}
+    mime = declared if declared in allowed_mimes else _sniff_image_mime(raw)
+    if mime is None:
+        raise ValueError("参考图仅支持 PNG、JPEG、WebP")
+    return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
+
+
+def _image_spec_from_body(body: dict[str, Any], model_path: str) -> Any:
+    from app.image_schema import ImageRequest, image_model_profile
+
+    profile = image_model_profile(model_path)
+    prompt = body.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("prompt is required")
+    references: list[str] = []
+    for field in ("image", "images"):
+        value = body.get(field)
+        if isinstance(value, str):
+            references.append(value)
+        elif isinstance(value, list):
+            references.extend(item for item in value if isinstance(item, str))
+    if len(references) > 3:
+        raise ValueError("最多上传 3 张参考图，每张不超过 16 MiB")
+    steps = body.get("steps")
+    if steps not in profile["steps"]:
+        steps = profile["default_steps"]
+    payload: dict[str, Any] = {
+        "prompt": prompt.strip(),
+        "images": references,
+        "steps": steps,
+        "operation": "generate",
+    }
+    seed = body.get("seed")
+    if isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed <= 2**32 - 1:
+        payload["seed"] = seed
+    size = body.get("size")
+    if isinstance(size, str) and "x" in size.lower():
+        width_text, _, height_text = size.lower().partition("x")
+        try:
+            width, height = int(width_text), int(height_text)
+        except ValueError:
+            width = height = 0
+        if width > 0 and height > 0:
+            payload.update({
+                "aspect_ratio": "custom",
+                "width": _align_image_size(width),
+                "height": _align_image_size(height),
+            })
+    return ImageRequest.model_validate(payload)
+
+
+def _await_task_outcome(request: Request, task_id: str, timeout: float) -> tuple[str, str | None]:
+    """Block in a worker thread until any panel task reaches a terminal state."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with request.app.state.database.session_factory() as session:
+            task = session.get(TaskRecord, task_id)
+            status = task.status if task else "failed"
+            if status == "succeeded":
+                return ("succeeded", None)
+            if status not in {"queued", "running"}:
+                return ("failed", (task.error if task else None) or "任务失败")
+        time.sleep(IMAGE_TASK_POLL_SECONDS)
+    return ("timeout", "等待超时，请稍后重试")
+
+
+def _await_image_task(request: Request, task_id: str, timeout: float) -> tuple[str, Any]:
+    """Block in a worker thread until the panel image task reaches a terminal state."""
+    status, error = _await_task_outcome(request, task_id, timeout)
+    if status != "succeeded":
+        return (status, error)
+    path = request.app.state.image_studio_service.directory(task_id) / "output.png"
+    return ("succeeded", path.read_bytes() if path.is_file() else None)
+
+
+def _find_stopped_image_deployment(db: Session, model: str) -> Deployment | None:
+    rows = list(db.scalars(select(Deployment).where(
+        Deployment.runtime == "viggle", Deployment.managed.is_(True))))
+    matches = [item for item in rows if deployment_route_name(item) == model]
+    return matches[0] if matches else None
+
+
+def _ensure_image_model_started(
+    request: Request, db: Session, deployment: Deployment,
+) -> str | None:
+    """Activate a stopped image deployment through the panel's own task queue."""
+    # create_task reuses a live activation and re-keys a finished one, so this
+    # converges on the task that will (re)start the deployment either way.
+    task = request.app.state.task_engine.create_task(
+        db, task_type="image.activate",
+        title=f"切换生图模型：{deployment.name}",
+        input_json={"deployment_id": deployment.id},
+        idempotency_key=f"image:activate:{deployment.id}", commit=False)
+    db.commit()
+    request.app.state.task_engine.notify()
+    status, error = _await_task_outcome(request, task.id, IMAGE_MODEL_START_TIMEOUT_SECONDS)
+    if status != "succeeded":
+        return error or "生图模型启动失败"
+    db.refresh(deployment)
+    if deployment.status != "running":
+        return "生图模型未能进入运行状态，请到面板检查模型日志"
+    return None
+
+
+@router.post("/v1/images/generations")
+@router.post("/v1/images/edits")
+async def images_generations(request: Request, _: GatewayKey, db: GatewayDb) -> Any:
+    """OpenAI-compatible image calls backed by the panel's own image-studio queue."""
+    finish_request = _track_activity(request)
+    try:
+        return await _dispatch_image(request, db)
+    finally:
+        finish_request()
+
+
+async def _dispatch_image(request: Request, db: Session) -> Any:
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type == "application/json":
+        try:
+            body = await request.json()
+        except ValueError:
+            return openai_error("Request body must be valid JSON", status_code=400)
+        if not isinstance(body, dict):
+            return openai_error("Request body must be a JSON object", status_code=400)
+    elif content_type == "multipart/form-data":
+        form = await request.form()
+        body = {key: value for key, value in form.items() if isinstance(value, str)}
+        references: list[str] = []
+        for key, value in form.multi_items():
+            if not key.startswith("image") or not hasattr(value, "read"):
+                continue
+            references.append(_image_data_url(await value.read(), value.content_type or None))
+        if references:
+            body["images"] = references
+    else:
+        return openai_error("Image requests must be JSON or multipart/form-data", status_code=415)
+    model = body.get("model")
+    if not model:
+        return openai_error("The model field is required", status_code=400)
+    # Magpie may forward the catalog-qualified id; route names never carry it.
+    body["model"] = str(model).removeprefix("dgx-local/")
+    return await run_in_threadpool(_run_image_request, request, body, request.url.path)
+
+
+def _run_image_request(request: Request, body: dict[str, Any], endpoint: str) -> Any:
+    from app.api.images import check_image_queue
+
+    model = str(body["model"])
+    with request.app.state.database.session_factory() as db:
+        deployment = select_routed_deployment(db, model, "image_generation")
+        if deployment is None:
+            stopped = _find_stopped_image_deployment(db, model)
+            if stopped is None:
+                return openai_error(
+                    f"Image model '{model}' was not found or is not running on this gateway",
+                    status_code=404,
+                )
+            error = _ensure_image_model_started(request, db, stopped)
+            if error:
+                return openai_error(error, status_code=503)
+            db.expire_all()
+            deployment = select_routed_deployment(db, model, "image_generation")
+            if deployment is None:
+                return openai_error("生图模型已启动但尚未通过健康检查，请稍后重试", status_code=503)
+        config = deployment.config if isinstance(deployment.config, Mapping) else {}
+        try:
+            spec = _image_spec_from_body(body, str(config.get("model_path", "")))
+        except ValueError as exc:
+            return openai_error(str(exc)[:600], status_code=400)
+        try:
+            check_image_queue(db)
+        except Exception as exc:
+            detail = getattr(exc, "detail", None)
+            return openai_error(
+                str(detail or exc)[:300],
+                status_code=int(getattr(exc, "status_code", 409)),
+            )
+        engine = request.app.state.task_engine
+        service = request.app.state.image_studio_service
+        task = engine.create_task(
+            db,
+            task_type="image.generate",
+            title="图片编辑" if spec.images else "文生图",
+            input_json={},
+            commit=False,
+        )
+        try:
+            image_headers = service.save_inputs(task.id, spec)
+        except Exception as exc:
+            db.rollback()
+            shutil.rmtree(service.directory(task.id), ignore_errors=True)
+            return openai_error(f"无法保存请求参考图：{exc}", status_code=400)
+        task.input_json = {
+            "deployment_id": deployment.id,
+            "request": spec.model_dump(mode="json", exclude={"images"}),
+            "image_headers": image_headers,
+        }
+        record_audit(
+            db,
+            actor="gateway",
+            action="image.generate",
+            resource_type="task",
+            resource_id=task.id,
+            details={"deployment_id": deployment.id, "endpoint": endpoint,
+                     "reference_count": len(spec.images)},
+        )
+        db.commit()
+        engine.notify()
+        task_id = task.id
+    status, payload = _await_image_task(request, task_id, IMAGE_TASK_TIMEOUT_SECONDS)
+    if status != "succeeded" or payload is None:
+        return openai_error(
+            str(payload or "图片生成失败"),
+            status_code=504 if status == "timeout" else 502,
+        )
+    return JSONResponse({
+        "created": int(time.time()),
+        "data": [{"b64_json": base64.b64encode(payload).decode()}],
+    })
 
 
 @router.get("/api/gateway/stats")

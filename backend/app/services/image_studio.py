@@ -6,9 +6,10 @@ from pathlib import Path
 from uuid import UUID
 
 import httpx
+from sqlalchemy import select
 
 from app.image_schema import MAX_OUTPUT_BYTES, ImageRequest, decode_reference
-from app.models import Deployment
+from app.models import Deployment, TaskRecord
 
 
 def image_runtime_token(secret_key: str) -> str:
@@ -38,6 +39,36 @@ class ImageStudioService:
             headers.append(value.partition(",")[0])
         return headers
 
+    def activate(self, context, payload, deployment_service) -> dict:
+        target_id = payload["deployment_id"]
+        with self.session_factory() as db:
+            target = db.get(Deployment, target_id)
+            if not target or target.runtime != "viggle" or not target.managed:
+                raise ValueError("图片模型不存在")
+            if db.scalar(select(TaskRecord.id).where(
+                TaskRecord.type == "image.generate", TaskRecord.status.in_(["queued", "running"])
+            ).limit(1)):
+                raise ValueError("请等待或取消当前生成任务后再切换模型")
+            others = list(db.scalars(select(Deployment).where(
+                Deployment.runtime == "viggle", Deployment.managed.is_(True),
+                Deployment.id != target_id,
+                Deployment.status.in_(["running", "starting", "restarting"]),
+            )))
+            actions = [(d.id, "stop") for d in others]
+            if target.status != "running":
+                actions.append((target_id, "start"))
+        for did, action in actions:
+            context.check_control()
+            with self.session_factory() as db:
+                deployment = db.get(Deployment, did)
+                if not deployment:
+                    raise ValueError("部署实例已被删除，请刷新后重试")
+                snapshot = {"deployment_id": did, "action": action,
+                            "expected_container_id": deployment.container_id,
+                            "expected_container_name": deployment.container_name}
+            deployment_service.action_handler(context, snapshot)
+        return {"deployment_id": target_id}
+
     def generate(self, context, payload) -> dict:
         directory = self.directory(context.task_id)
         request = dict(payload["request"])
@@ -47,12 +78,15 @@ class ImageStudioService:
             + base64.b64encode((directory / f"input-{index}.bin").read_bytes()).decode()
             for index, header in enumerate(payload.get("image_headers", []))
         ]
-        request = ImageRequest.model_validate(request).model_dump(mode="json")
+        spec = ImageRequest.model_validate(request)
         with self.session_factory() as db:
             deployment = db.get(Deployment, payload["deployment_id"])
             if not deployment or deployment.runtime != "viggle" or deployment.status != "running":
                 raise ValueError("图片模型未运行，请从部署实例启动后重试")
+            spec.validate_model(deployment.config.get("model_path", ""))
             endpoint = deployment.endpoint_url
+            model_name = deployment.name
+        request = spec.model_dump(mode="json")
         context.check_control()
         with httpx.stream(
             "POST",
@@ -64,6 +98,13 @@ class ImageStudioService:
         ) as response:
             if not response.is_success:
                 response.read()
+                if response.status_code == 422:
+                    try:
+                        detail = response.json().get("detail")
+                    except ValueError:
+                        detail = None
+                    if isinstance(detail, str):
+                        raise ValueError(detail[:500])
                 raise ValueError(f"图片服务返回 {response.status_code}，请检查模型日志后重试")
             for line in response.iter_lines():
                 context.check_control()
@@ -92,6 +133,7 @@ class ImageStudioService:
                         },
                         "image_url": f"/api/images/{context.task_id}/output",
                         "prompt": request["prompt"],
+                        "model_name": model_name,
                         "reference_count": len(request["images"]),
                         "operation": request["operation"],
                         "sr_engine": event.get("sr_engine"),

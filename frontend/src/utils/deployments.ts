@@ -226,7 +226,9 @@ export function deploymentToFormValues(
     command,
     deployment.runtime === 'sglang'
       ? '--context-length'
-      : deployment.runtime === 'llama_cpp' ? '--ctx-size' : '--max-model-len',
+      : deployment.runtime === 'basalt'
+        ? '--max-context'
+        : deployment.runtime === 'llama_cpp' ? '--ctx-size' : '--max-model-len',
   )
   const memoryValue = commandValue(
     command,
@@ -236,7 +238,9 @@ export function deploymentToFormValues(
     command,
     deployment.runtime === 'sglang'
       ? '--max-running-requests'
-      : deployment.runtime === 'llama_cpp' ? '--parallel' : '--max-num-seqs',
+      : deployment.runtime === 'basalt'
+        ? '--max-running'
+        : deployment.runtime === 'llama_cpp' ? '--parallel' : '--max-num-seqs',
   )
   const routeAlias = String(deployment.config.route_alias ?? saved.route_alias ?? '') || undefined
   const maxTotalTokens = (
