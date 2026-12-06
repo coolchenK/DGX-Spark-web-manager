@@ -1,57 +1,129 @@
+<div align="center">
+
 # DGX Spark Web Manager
 
-面向 NVIDIA DGX Spark 的中文模型部署与运维面板。在一个界面中查看主机资源、下载 Hugging Face 模型、管理推理容器，并通过统一的 OpenAI 兼容接口连接聊天客户端和开发工具。
+**面向 NVIDIA DGX Spark（GB10 / ARM64）的一站式本地模型部署、API 网关与受控运维工作台**
 
-本 README 对应 2026-10-19 的源码。项目面向 ARM64 / GB10 环境，支持 **SGLang、vLLM 和 llama.cpp**，并提供专用生图与 Laya 运行时适配。管理服务使用 FastAPI、SQLite 和 React 19，界面提供桌面与移动端布局，以及浅色、深色和跟随系统主题。
+[![CI](https://github.com/coolchenK/DGX-Spark-web-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/coolchenK/DGX-Spark-web-manager/actions/workflows/ci.yml)
+![Platform](https://img.shields.io/badge/Platform-NVIDIA%20DGX%20Spark%20%7C%20ARM64-f97316?style=flat-square)
+![Stack](https://img.shields.io/badge/Stack-FastAPI%20%C2%B7%20React%2019%20%C2%B7%20SQLite-1c1917?style=flat-square)
+![Runtimes](https://img.shields.io/badge/Runtimes-SGLang%20%C2%B7%20vLLM%20%C2%B7%20llama.cpp%20%C2%B7%20Basalt-c2410c?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-57534e?style=flat-square)](LICENSE)
 
-## 功能概览
+[界面预览](#界面预览) · [核心功能](#核心功能) · [快速安装](#快速安装) · [接入 Magpie](#接入-magpie) · [运行时适配](#运行时与模型适配) · [OpenAI API](#openai-兼容-api) · [图片生成与分享](#图片生成超分与独立分享页) · [AI 运维](#ai-运维助手) · [本地开发](#本地开发)
 
-| 页面 | 主要功能 |
+<br />
+
+<img src="docs/screenshots/dashboard-dark.png" alt="DGX Spark Web Manager 深色橙色主题 · 系统概览" width="100%" />
+
+</div>
+
+---
+
+DGX Spark Web Manager 为单台 **NVIDIA DGX Spark（GB10 · 128 GiB 统一内存）** 提供从模型检索下载、容器部署与资源预检、统一 OpenAI 兼容网关、图片生成与分享，到 AI 辅助受控运维的完整中文管理界面。
+
+项目基于 **FastAPI + SQLite + React 19 + Ant Design** 构建，采用暖炭/暖石中性表面配硬件火花橙（深色 `#f97316` / 浅色 `#c2410c`）视觉体系，支持深色、浅色与跟随系统三态切换，并针对桌面端（`1440×900`）与移动端（`390×844`）提供完整响应式布局。
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/deployments-light.png" alt="浅色主题 · 部署实例管理" width="100%" />
+      <sub><strong>浅色主题 · 部署实例管理</strong> — 状态分段筛选、即时搜索、实测统一内存与 TPS</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/wizard-dark.png" alt="四步引导式部署向导" width="100%" />
+      <sub><strong>四步引导式部署向导</strong> — 多运行时切换、模型卡推荐与统一内存实时估算</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="77%" align="center">
+      <img src="docs/screenshots/diagnostics-dark.png" alt="AI 运维助手与受控审批" width="100%" />
+      <sub><strong>AI 运维助手</strong> — 只读诊断自动采集，主机变更生成命令、影响范围与回滚方案逐项审批</sub>
+    </td>
+    <td width="23%" align="center">
+      <img src="docs/screenshots/mobile-overview.png" alt="移动端响应式首屏" width="100%" />
+      <sub><strong>移动端首屏</strong> — 遥测、流量与告警前置直达</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 核心功能
+
+| 模块 | 主要能力 |
 | --- | --- |
-| 系统概览 | 查看 CPU、统一内存、磁盘、GPU、温度、功耗和驱动状态；推理服务仅展示运行中的实例 |
-| Hugging Face | 搜索模型、查看兼容性与模型卡、下载文件，支持任务暂停、恢复和取消 |
-| 模型库 | 扫描本地模型与 Hugging Face 缓存，查看模型能力、历史测速结果和删除任务 |
-| 部署实例 | 创建、预览、启动、停止、重启、编辑、克隆和卸载部署，查看日志、内存和 TPS |
-| API 网关与 AI 服务 | 在一个 Magpie 界面管理 API Key、服务商、模型路由和调用记录；保留旧访问密钥的查看与吊销 |
-| 图片生成 | 文生图、1–3 张参考图编辑、历史结果与下载，选中满意的结果后进行 Real-ESRGAN / SUPIR 超分 |
-| AI 运维助手 | 根据主机、容器、日志和任务信息诊断问题，生成可审阅的执行计划 |
-| 任务中心 / 日志与审计 | 跟踪持久化任务、执行结果与管理操作 |
-| 系统设置 | 管理 Hugging Face 凭据等系统配置 |
+| **系统概览** | 单行硬件状态条（架构、驱动、温度、功耗、运行时长）、四列统一内存/CPU/磁盘/GPU 遥测、实时吞吐与错误率、运行中实例表及直达式告警/任务提醒 |
+| **部署实例** | 四步部署向导（基础模型 → 参数推荐 → Draft Model → 预览确认）、状态筛选与搜索、启停/重启/编辑/克隆/卸载、实时容器日志、实测内存与自动 TPS 测速 |
+| **模型库** | 自动扫描本地模型目录与 Hugging Face 缓存、按家族聚合基础模型与 Draft 变体、展示模型能力标签、历史测速读数与带引用检查的安全删除 |
+| **Hugging Face** | 检索模型仓库、评估 DGX Spark 统一内存兼容性、按需挑选文件，并通过 aria2 多连接断点续传下载（支持暂停、恢复、取消） |
+| **API 网关与 AI 服务** | 嵌入式 Magpie 统一管理对外 API Key、上游服务商、模型路由与用量统计，同页兼容旧 `dgx_` 访问密钥查看与吊销（旧 `/providers` 自动跳转 `/gateway`） |
+| **图片生成与分享** | 文生图、1–3 张参考图编辑、Real-ESRGAN / SUPIR 超分与历史管理，并提供基于密钥隔离的独立分享页 `/image-studio` |
+| **AI 运维助手** | 自动采集主机资源、容器、日志、任务与网关状态进行故障诊断；涉及主机 Shell 变更时生成可审阅计划，经管理员批准后交由 Host Agent 执行 |
+| **任务中心 / 日志与审计** | 持久化任务队列、在线日志查看与导出、全量管理操作审计（按浏览器本地时区显示时间） |
+| **系统设置** | 管理 Hugging Face 凭据、深浅/跟随系统外观切换与安全基线状态 |
 
-管理器启动时会发现已有推理容器，不会因此重建或重启它们。外部容器标记为非托管实例；卸载外部实例需要确认当前容器名。停止或卸载实例与永久删除模型文件是不同操作。
+> [!NOTE]
+> 管理器启动时会自动发现已有推理容器，并保留其当前运行状态。外部容器标记为「已发现（非托管）」实例，卸载时需手动输入容器名确认；停止或卸载实例与永久删除本地模型文件为相互独立的操作。
 
-原“API 网关”和“在线 AI 服务”已合并：导航只保留 **API 网关与 AI 服务**，旧 `/providers` 地址自动跳转到 `/gateway`。日志和任务时间按浏览器本地时区显示。
+---
+
+## 系统架构速览
+
+```mermaid
+flowchart LR
+  User["管理员浏览器<br/>桌面 / 移动端"] --> Manager
+  Guest["分享页访客<br/>/image-studio"] --> Manager
+  Client["OpenAI / Codex 客户端<br/>/v1/*"] --> Manager
+
+  subgraph Host["NVIDIA DGX Spark (ARM64 / GB10)"]
+    Manager["DGX Spark Web Manager<br/>FastAPI · SQLite · React 19"]
+    Magpie["Magpie 网关<br/>127.0.0.1:3425 / 3430"]
+    Agent["Host Ops Agent<br/>Unix Socket + 签名认证"]
+    Runtimes["本地推理容器<br/>SGLang · vLLM · llama.cpp<br/>Basalt · Strata · Tandem"]
+    ImageRT["生图与超分容器<br/>Qwen-Image-Turbo · Viggle · NitroFusion"]
+  end
+
+  Manager <-->|"代理管理页 & 桥接 /_magpie/local/v1"| Magpie
+  Manager -->|"Docker Socket 托管与健康探测"| Runtimes
+  Manager -->|"独立任务队列 & 认证令牌"| ImageRT
+  Manager -->|"审批后执行受控主机命令"| Agent
+```
+
+---
 
 ## 快速安装
 
 ### 环境要求
 
-- NVIDIA DGX Spark，运行 Ubuntu / DGX OS，架构为 `aarch64` 或 `arm64`。
-- Docker Engine、Docker Compose 插件和 NVIDIA Container Toolkit。
-- 当前用户可以访问 Docker；安装 Host Agent 时可以使用 `sudo`。
-- Git、Python 3、`curl`、`openssl` 和 systemd 等主机工具。
-- 模型文件、Docker 镜像和构建缓存所需的可用磁盘空间；安装预览中的空间估计不包含模型。
+- **硬件与系统**：NVIDIA DGX Spark，Ubuntu / DGX OS，`aarch64` / `arm64` 架构
+- **容器环境**：Docker Engine、Docker Compose 插件与 NVIDIA Container Toolkit，当前用户具备 Docker 访问权限
+- **主机工具**：Git、Python 3、`curl`、`openssl` 与 systemd（安装 Host Agent 需 `sudo`）
+- **磁盘空间**：按实际模型权重、推理镜像与构建缓存预留（安装预览空间估算仅含管理器本身）
 
-### Docker Compose 安装
-
-在 DGX Spark 上执行：
+### 方式一：Docker Compose 一键安装（推荐）
 
 ```bash
 git clone https://github.com/coolchenK/DGX-Spark-web-manager.git
 cd DGX-Spark-web-manager
 
-# 预览安装目录、主机代理和执行计划
+# 1. 预览安装目录、Host Agent 与执行计划
 ./scripts/install.sh
 
-# 正式安装
+# 2. 正式安装并启动
 ./scripts/install.sh --apply
 ```
 
-安装脚本会安装 Host Agent、生成或补全 `.env`、创建数据目录、构建管理器镜像、启动服务，并等待 `/api/health` 就绪。首次安装生成随机管理员密码，默认用户名为 `admin`；密码保存在权限为 `0600` 的 `.env` 文件中，脚本不会直接打印密码。
+脚本会自动安装 Host Agent、生成或补全 `.env`（默认用户名 `admin`，首次生成随机密码并保存在 `0600` 权限的 `.env` 中）、构建镜像、启动管理器并等待 `/api/health` 就绪。
 
-浏览器打开 `http://<DGX-SPARK-IP>:3000`。登录后可以先查看已有模型和部署，再配置下载或创建新实例。**该脚本只安装管理器与 Host Agent；合并后的网关页面还需要下面的 Magpie 接入配置。** 模型权重、专用推理镜像和生图运行时需要另外准备。
-
-需要复用现有模型目录时，在安装前指定路径：
+启动完成后在浏览器访问 `http://<DGX-SPARK-IP>:3000`。需要复用已有模型或 Hugging Face 缓存目录时，可在安装前指定宿主机路径：
 
 ```bash
 HF_HOME_HOST=/path/to/huggingface \
@@ -60,9 +132,13 @@ HOST_IP='<DGX-SPARK-IP>' \
 ./scripts/install.sh --apply
 ```
 
-`HF_HOME_HOST` 指向 Hugging Face 根目录，其模型缓存位于下一级 `hub/`。默认路径分别为当前用户的 `~/.cache/huggingface` 和 `~/models`。重复运行安装脚本会按本次用户和环境重新写入目录及用户组映射，复用旧安装时应保持这些值一致。
+`HF_HOME_HOST` 指向 Hugging Face 根目录（其模型缓存位于 `hub/`），默认分别映射 `~/.cache/huggingface` 与 `~/models`。
 
-### 手动安装
+> [!IMPORTANT]
+> 安装脚本仅部署管理器与 Host Agent。模型权重、专用推理/生图镜像及下方的 Magpie 网关需按需单独准备。
+
+<details>
+<summary><strong>方式二：手动 Docker Compose 安装</strong></summary>
 
 ```bash
 cp .env.example .env
@@ -70,7 +146,7 @@ cp .env.example .env
 # 安装 Compose 挂载所需的主机代理、密钥与 socket
 sudo ./scripts/install-ops-agent.sh --apply
 
-# 编辑 .env：替换密钥、密码、主机路径以及用户 / 用户组 ID
+# 编辑 .env：填写密钥、密码、模型路径及用户/组 ID
 # DOCKER_GID 可用 stat -c '%g' /var/run/docker.sock 查询
 # OPS_AGENT_GID 可用 getent group dgx-spark-ops 查询
 mkdir -p data
@@ -82,11 +158,14 @@ docker compose ps
 curl -fsS http://127.0.0.1:3000/api/health
 ```
 
-需提前创建模型与缓存目录，并确保 `PUID` / `PGID` 对 `data/` 和下载目录有写权限。默认 Compose 使用主机网络、主机 PID 命名空间、GPU 和 Docker socket；推理容器由主机 Docker 创建，模型路径通过宿主机与管理器目录映射解析。
+需提前创建模型与缓存目录，并确保 `PUID` / `PGID` 对 `data/` 和下载目录具备写权限。默认 Compose 使用主机网络、主机 PID 命名空间、GPU 与 Docker socket。
 
-### 原生 systemd 安装
+</details>
 
-也可以将管理器运行在主机 Python 虚拟环境中，推理服务仍使用 Docker。此方式还需要 Python 3.11+、虚拟环境支持、Node.js 22+、Corepack 和用户级 systemd。
+<details>
+<summary><strong>方式三：原生 systemd 安装</strong></summary>
+
+管理器也支持运行在主机 Python 虚拟环境中（推理实例仍由 Docker 托管），额外需要 Python 3.11+、Node.js 22+、Corepack 与用户级 systemd：
 
 ```bash
 ./scripts/install-native.sh
@@ -96,132 +175,134 @@ systemctl --user status dgx-spark-web-manager.service
 journalctl --user -u dgx-spark-web-manager.service -n 100 --no-pager
 ```
 
-原生安装使用 `.venv-native/`、`data/native.env` 和用户级 `dgx-spark-web-manager.service`，当前脚本将服务绑定到 `0.0.0.0:3000`。与 Compose 安装不同，它不会自动安装 Host Agent；需要主机诊断和执行功能时，另行运行 `install-ops-agent.sh --apply`（需要 root 权限），为服务用户配置 `dgx-spark-ops` 组权限，并在 `data/native.env` 中将 `DGX_OPS_AGENT_KEY_FILE` 指向 `/etc/dgx-spark-manager/ops-agent.key`。组权限变更后需重新建立用户会话。
+原生安装使用 `.venv-native/`、`data/native.env` 与用户级 `dgx-spark-web-manager.service`，默认监听 `0.0.0.0:3000`。需要主机诊断与计划执行时，请单独运行 `sudo ./scripts/install-ops-agent.sh --apply`，将服务用户加入 `dgx-spark-ops` 组，并在 `data/native.env` 中配置 `DGX_OPS_AGENT_KEY_FILE=/etc/dgx-spark-manager/ops-agent.key` 后重新登录用户会话。
+
+</details>
+
+---
 
 ## 接入 Magpie
 
-Magpie 是独立服务，管理器通过后端代理嵌入其管理页，并把公共 `/v1` 请求连接到它。安装来源和上游说明见 [Magpie 官网](https://usemagpie.ai/zh/) 与 [官方发行页](https://github.com/yetone/magpie-releases)。本仓库包含接入代码，**不包含 Magpie 二进制、安装器或自动更新服务**。
+[Magpie](https://usemagpie.ai/zh/)（[官方发行页](https://github.com/yetone/magpie-releases)）为独立运行的路由与密钥管理服务。管理器通过后端代理内嵌其控制台，并将公共 `/v1` 流量与之衔接。本仓库提供完整代理与桥接适配代码，Magpie 二进制需在主机单独安装。
 
-### 服务与凭据
+### 1. 配置服务与凭据
 
-1. 在同一主机安装支持 ARM64 的 Magpie，使用独立服务账户并持久化其配置。当前适配固定连接 API `127.0.0.1:3425`、管理页 `127.0.0.1:3430`，管理器 Compose 已使用主机网络。
-2. 在 Magpie 配置固定的 `MAGPIE_WEB_KEY`（至少 16 个 URL 安全字符），开启网关的局域网共享以接受代理请求；`MAGPIE_TRUST_PROXY` 保持关闭，让 Magpie 验证每个外部 API Key。两个监听端口只需向本机开放，公网入口走管理器。
-3. 在 Magpie 创建专用网关 Key，供旧 Key 兼容转发和运维助手使用；再生成一个独立随机密钥作为本地模型桥接凭据。它们都不是客户端应共用的密钥。
-4. 将下表配置写入管理器 `.env`（原生安装写入 `data/native.env`），重建或重启管理器使配置生效。不要把真实密钥写入 Git。
+1. 在同一主机部署 ARM64 版 Magpie，使用独立账户并持久化配置。管理器默认连接 Magpie API `127.0.0.1:3425` 与管理页 `127.0.0.1:3430`。
+2. 在 Magpie 配置固定的 `MAGPIE_WEB_KEY`（至少 16 位 URL 安全字符），开启局域网共享并关闭 `MAGPIE_TRUST_PROXY`，使每个外部 Key 由 Magpie 校验。
+3. 在 Magpie 创建一个专用网关 Key（供旧 Key 兼容转发与 AI 运维调用），另生成一段独立随机密钥作为本地模型桥接凭据。
+4. 将以下变量写入 `.env`（原生安装写入 `data/native.env`）并重启管理器：
 
-| 管理器变量 | 配置内容 |
+| 变量名 | 说明 |
 | --- | --- |
-| `DGX_MAGPIE_ENABLED` | `true` |
-| `DGX_MAGPIE_WEB_KEY` | 与 Magpie 的 `MAGPIE_WEB_KEY` 一致 |
-| `DGX_MAGPIE_GATEWAY_KEY` | 上一步创建的专用 Magpie 网关 Key |
-| `DGX_MAGPIE_BRIDGE_KEY` | 独立随机桥接凭据 |
-| `DGX_FALLBACK_BASE_URL` | `http://127.0.0.1:3425/v1`，用于旧 Key 的上游模型发现 |
+| `DGX_MAGPIE_ENABLED` | 设为 `true` 启用合并网关管理 |
+| `DGX_MAGPIE_WEB_KEY` | 与 Magpie 的 `MAGPIE_WEB_KEY` 保持一致 |
+| `DGX_MAGPIE_GATEWAY_KEY` | 步骤 3 创建的专用 Magpie 网关 Key |
+| `DGX_MAGPIE_BRIDGE_KEY` | 独立随机本地桥接凭据 |
+| `DGX_FALLBACK_BASE_URL` | `http://127.0.0.1:3425/v1`（旧 Key 上游模型发现地址） |
 | `DGX_FALLBACK_API_KEY` | 与 `DGX_MAGPIE_GATEWAY_KEY` 一致 |
 
-已通过管理 API 保存的上游配置优先于环境变量；升级旧安装时需同时核对 `/api/gateway/upstream`，详见 [API 文档](docs/API.md)。
+> 通过管理 API 保存的上游配置优先级高于环境变量，升级旧部署时请同步检查 `/api/gateway/upstream`（见 [API 文档](docs/API.md)）。
 
-### 注册本地模型
+### 2. 在 Magpie 中注册本地模型服务商
 
-在 Magpie 创建 OpenAI 兼容服务商，**服务商 ID 固定为 `dgx-local`**：
+在 Magpie 新建一个 OpenAI 兼容服务商，**服务商 ID 固定为 `dgx-local`**：
 
-| 项目 | 默认端口下的配置 |
+| 字段 | 默认端口配置 |
 | --- | --- |
-| Base URL | `http://127.0.0.1:3000/_magpie/local/v1` |
-| API Key | `DGX_MAGPIE_BRIDGE_KEY` 的值 |
-| 模型目录 | 从此 Base URL 的 `/models` 拉取，部署启停后刷新 |
-| 模型 ID 显示 | 使用带服务商前缀的 ID，关闭裸模型 ID（`bareModelIDs=false`），避免重复目录 |
+| **Base URL** | `http://127.0.0.1:3000/_magpie/local/v1`（监听端口变更时同步调整） |
+| **API Key** | 填写 `DGX_MAGPIE_BRIDGE_KEY` 的值 |
+| **模型目录** | 从上述 Base URL 的 `/models` 拉取，部署启停后刷新 |
+| **模型 ID 风格** | 启用服务商前缀、关闭裸模型 ID（`bareModelIDs=false`） |
 
-管理器监听端口改变时，同步修改桥接 URL。该桥接仅访问本地健康实例，不能指回公共 `/v1`，否则会形成循环转发。当前面板接入不会安装定时刷新任务，目录刷新频率按 Magpie 配置或外部调度决定。
+> 该桥接端点仅面向本地健康推理实例，请勿指向公共 `/v1` 以免造成循环转发。完成后在面板 **API 网关与 AI 服务** 即可统一创建对外 Key、管理远程厂商，并在页面底部「现有访问密钥」区维护历史 `dgx_` Key。
 
-完成后登录面板，进入 **API 网关与 AI 服务**。新增对外 Key 在 Magpie 的网关密钥页面创建；远程厂商 API Key 在 Magpie 服务商页面配置。下方“现有访问密钥”用于查看、吊销旧 `dgx_` Key；旧客户端可以继续使用原地址和 Key。旧 Key 的 Magpie 调用记录归到兼容转发 Key，新的 Magpie Key 可分别统计。
-
-`DGX_MAGPIE_ENABLED=false` 时原生后端网关仍可使用，但合并页面会显示 Magpie 未连接，不会恢复旧的两个管理页面。独立的第三方插件沙箱页面不通过面板管理代理开放。升级 Magpie 后应复核登录、模型目录、创建 / 吊销 Key 和流式调用；其管理页面变动可能需要调整代理适配。
+---
 
 ## 从下载模型到客户端调用
 
-1. **准备模型。** 在“系统设置”保存可选的 Hugging Face Token，然后在“Hugging Face”搜索和下载；也可以扫描已有模型目录。aria2 下载最多同时处理 3 个文件、每文件 16 连接，保留分片控制文件以断点续传；实际连接数和速度取决于下载源。下载和恢复进度在“任务中心”查看。
-2. **创建部署。** 从“部署实例”选择模型、运行时和允许使用的镜像。管理器读取模型卡、本地配置、镜像能力和当前资源，给出附带来源与置信度的参数建议。
-3. **选择加速方式。** 如模型与运行时支持，可选择 Draft Model、DSpark、DFlash 或嵌入式 MTP。以对应模型卡和镜像探测结果为依据，各模型不共用一套固定推测参数。开启选项不等于已有加速收益，应结合运行时日志和投机接受率验证。
-4. **审阅部署预览。** 核对启动命令、目录挂载、端口、内存估计和能力限制；修改表单后需重新预览。需要复核的候选项和资源提示会要求确认。
-5. **等待健康检查与测速。** 部署任务在服务就绪后预热并测速。测速失败会记录原因，不会仅因此回滚已健康的服务。
-6. **接入客户端。** 在“API 网关与 AI 服务”的 Magpie 中创建 Key，设置客户端 Base URL 为 `http://<DGX-SPARK-IP>:3000/v1`，并从 `/v1/models` 返回结果中选择模型 ID。
+1. **准备模型**：在「系统设置」配置可选 Hugging Face Token，通过「Hugging Face」页检索并下载（aria2 最多 3 文件并发、单文件 16 连接，支持断点续传），或在「模型库」扫描已有目录。
+2. **创建部署**：在「部署实例」点击「新建部署」，选择模型、运行时与允许列表镜像；系统综合模型卡、本地配置、镜像能力与实时内存给出附带来源和置信度的参数建议。
+3. **配置推测加速（可选）**：在模型与运行时兼容时选择 Draft Model、DSpark、DFlash 或嵌入式 MTP，合并评估内存占用。
+4. **审阅预览并启动**：核对最终容器命令、挂载目录、端口、资源明细与回滚说明，确认后创建异步部署任务。主机端口留空时自动从 `8000` 起分配最小空闲端口。
+5. **健康检查与自动测速**：实例健康就绪后自动完成预热和流式解码 TPS 测速，结果同时记录在实例与模型资产中。
+6. **客户端接入**：在「API 网关与 AI 服务」创建 API Key，将客户端 Base URL 设为 `http://<DGX-SPARK-IP>:3000/v1`，从 `/v1/models` 选取目标模型 ID。
 
-主机端口留空时，从 `8000` 起选择最小可用端口，同时检查管理器预留和 Docker 端口绑定。已停止但未卸载的托管实例仍保留端口；克隆实例会分配新的端口。
+编辑托管部署支持新容器健康就绪后再切换以及失败自动回滚；删除模型文件前系统会自动校验部署引用，防止误删正在使用的权重。
 
-编辑部署支持健康检查后的替换及失败回滚，任务历史保留。模型库删除任务会检查模型引用；需要先解除相关部署引用，再删除模型文件。
+---
 
 ## 运行时与模型适配
 
-| 运行时 | 当前适配内容 | 部署前需要确认 |
+| 运行时 | 适配特性 | 部署前核对要点 |
 | --- | --- | --- |
-| SGLang | 工具 / 思考解析器、DSpark、DFlash、MTP、总 Token 槽控制，以及专用 SSD Stream 配置 | 所选镜像实际支持该架构、量化格式和推测算法 |
-| vLLM | 工具 / 思考解析器、Draft Model、部分模型的嵌入式 MTP，以及模型相关推测配置 | 镜像版本、模型权重和探测出的参数能力一致 |
-| llama.cpp | GGUF、原生 ARM64/CUDA `llama-server`、上下文与并行槽配置、对应模板和 MTP 参数 | 主机已有兼容的 llama.cpp 运行文件；通用 CUDA 镜像本身不提供模型实现 |
+| **SGLang** | 工具/思考解析器、DSpark、DFlash、MTP、总 Token 槽（`max_total_tokens`）与 SSD Stream 配置 | 所选 ARM64 镜像支持目标架构、量化格式与推测算法 |
+| **vLLM** | 工具/思考解析器、Draft Model、嵌入式 MTP、SM12x B12X 后端与 Orca v0.33 参数适配 | 镜像版本、权重格式与探测能力一致 |
+| **llama.cpp** | GGUF、原生 ARM64/CUDA `llama-server`、mmproj 多模态、上下文与并行槽及原生 MTP | 宿主机 `/opt/llamacpp` 已具备兼容编译产物 |
+| **Basalt** | `.basalt` 打包格式、常驻权重分区核算、弹性 INT8 KV 预算与健康探测 | 本机已构建 `dgx-local/basalt:*` 专用镜像 |
+| **Strata / Tandem** | 面向专用 pack 与 launch contract 的 `aeon-strata`、`tandemllm` 托管与探活 | 已导入对应专用镜像与打包权重 |
+| **图片运行时 (`viggle`)** | `Qwen-Image-2.1-Turbo-NVFP4`、`Viggle Turbo`、`NitroFusion2` 文生图、编辑与超分 | 本机已准备专用生图镜像与模型权重 |
+| **Laya** | 决策类专用推理运行时（`/v1/decisions`） | 已构建 [`deploy/images/laya`](deploy/images/laya/README.md) 镜像 |
 
-另有 `viggle`（Qwen-Image-2.1 Viggle Turbo）和 `laya` 专用适配器，它们使用各自的接口，不是通用聊天运行时。
+所有镜像均需通过服务端允许列表校验，前缀为 `dgx-local/` 的本地配方位于 [`deploy/images/`](deploy/images/)，允许列表配置见 [`backend/app/config.py`](backend/app/config.py)。完整支持矩阵见 [兼容性说明](docs/COMPATIBILITY.md)。
 
-镜像名称必须通过服务端允许列表。带 `dgx-local/` 前缀的镜像是本机构建镜像，安装管理器不会自动构建所有推理镜像。部分构建配方位于 [`deploy/images/`](deploy/images/)（含 [Laya](deploy/images/laya/README.md)），允许列表与默认路径见 [`backend/app/config.py`](backend/app/config.py)。
+<details>
+<summary><strong>模型专项说明（Qwen3.8 / MiniCPM5 / Draft Model / SSD Stream）</strong></summary>
 
-### Qwen3.8、MiniCPM 与推测解码
+- **Qwen3.8**：内置固定版本 Qwen Fixed Chat Template v22.4（见 [`backend/app/chat_templates/`](backend/app/chat_templates/)），适配工具历史与思考模式；vLLM 使用 `qwen3_xml` / `qwen3`，常规 SGLang 使用 `qwen3_coder` / `qwen3`，SSD Stream 走专用自动解析。
+- **MiniCPM5**：根据聊天模板自动识别 `minicpm5` 工具与思考解析器，DSpark 需配套兼容 Draft checkpoint 与镜像。
+- **Draft Model 与嵌入式 MTP**：预检阶段校验主模型与 Draft 兼容性并合并估算内存；vLLM 支持直接复用带 `mtp.*` 权重的嵌入式 MTP Head。
+- **Qwen3.8 Flash Next SSD Stream**：校验 `ssd-stream.json`、sidecar 文件与对应镜像，将 SSD 上的 PLE 权重排除在常驻显存估算之外。
 
-- **Qwen3.8：** 使用仓库固定的 Qwen Fixed Chat Template v22.4，处理工具历史、思考模式和工具参数渲染。vLLM 使用 `qwen3_xml` / `qwen3`，常规 SGLang 使用 `qwen3_coder` / `qwen3`；SSD Stream 配置走其专用自动解析路径。已有部署的模板配置升级不会自动启动已停止模型，运行中实例在后续重启时应用。
-- **MiniCPM5：** 运行时适配器可从模板标记识别 `minicpm5` 工具解析器；思考解析器同样按模板匹配。DSpark 需要兼容的 Draft checkpoint 与运行时镜像。模型名称出现在面板中，不代表任意旧版镜像都包含对应解析器。
-- **Draft Model：** 校验主模型与 Draft 的兼容性，并合并估算资源。SGLang DSpark 支持从已挂载的 Hugging Face 缓存解析 Draft 仓库；vLLM 可对具有索引 `mtp.*` 权重的模型使用嵌入式 MTP，无需重复下载一份基础模型。
-- **Qwen3.8 Flash Next SSD Stream：** 这是经过专门准备的 checkpoint 路径。管理器校验 `ssd-stream.json`、sidecar 文件和指定镜像，将 SSD 上的 PLE 数据从常驻权重估算中扣除，并配置插件、MTP、多模态和所需运行权限。普通 Flash、NVFP4 或 Hybrid FP8 仓库不会仅凭名称自动成为 SSD Stream 模型。
+</details>
 
-模板的来源、固定版本和许可证见 [`backend/app/chat_templates/`](backend/app/chat_templates/)。运行时支持详情见 [兼容性说明](docs/COMPATIBILITY.md)，最终应以当前代码生成的预览和镜像能力探测为准。
+<details>
+<summary><strong>统一内存规划与关键参数</strong></summary>
 
-### 统一内存与缓存容量
+DGX Spark 上 CPU 与 GPU 共用 128 GiB 统一内存。部署预检默认按总内存 10%（最低 8 GiB）预留系统余量，**该预留用于部署前估算预警，系统层面仍需结合多实例并发实测峰值**。
 
-DGX Spark 的系统与 GPU 共用统一内存。部署时应同时考虑模型权重、Draft、KV / Mamba 缓存、运行时工作区，以及主机和其他模型的占用。
-
-| 配置 | 含义 |
+| 参数 | 含义说明 |
 | --- | --- |
-| `context_length` | 配置的上下文长度，不等于运行时一定能分配出的缓存容量 |
-| `max_concurrency` | 调度并发上限；SGLang 映射为 `--max-running-requests`，不保证每个会话同时使用完整上下文 |
-| `memory_fraction` | 运行时内存比例；SGLang 映射为 `--mem-fraction-static` |
-| `max_total_tokens` | SGLang“运行时总 Token 槽”，用于限制整个实例的 Token 池；当前校验要求不超过 `context_length` |
-| `generation_defaults.max_tokens` | 单次生成的默认输出上限，与上下文长度、实例总缓存容量不同 |
-| `disable_cuda_graph` | SGLang 可关闭 CUDA Graph 来减少捕获开销；可能影响性能，需按模型实测 |
+| `context_length` | 配置的上下文长度上限，不代表运行时必然分配出等量 KV 池 |
+| `max_concurrency` | 调度并发上限（SGLang 对应 `--max-running-requests`） |
+| `memory_fraction` | 统一内存静态占用比例（SGLang 对应 `--mem-fraction-static`） |
+| `max_total_tokens` | SGLang 实例级总 Token 槽上限，校验要求不超过 `context_length` |
+| `generation_defaults.max_tokens` | 网关侧单次生成默认输出上限 |
+| `disable_cuda_graph` | SGLang 关闭 CUDA Graph 以节省捕获开销，性能影响按模型实测 |
 
-共享 Token 池或显式 KV 预算由多个会话共用；请求输入、工具定义和预留输出均计入上下文。配置 256K / 并发 5 并不代表能够同时容纳五个 256K 请求。部分 Flash Next 专用配置还使用只读 PLE 文件映射和固定 KV 预算，必须与对应镜像及 checkpoint 匹配。
+实例实际内存优先取自 NVIDIA 计算进程数据，并在必要时结合 cgroup 非文件缓存内存核算。`/v1/models` 会同时暴露配置上下文与运行时实时探测的有效容量，客户端应以接口返回元数据为准。
 
-资源估算默认预留总内存的 10%，且至少 8 GiB。**这是部署预检的估算余量，不是操作系统层面的硬隔离。** 降低并发、内存比例或总 Token 槽后，需要通过部署更新让运行时重新分配资源。
+</details>
 
-面板按实例展示实际内存使用，优先使用 NVIDIA 计算进程数据，并在必要时采用有边界的 Docker 内存回退。模型发现接口同时区分配置上下文与运行时有效容量，客户端应读取当前健康路由的元数据，而不是直接照搬模型卡最大长度。
+<details>
+<summary><strong>TPS 测速口径说明</strong></summary>
 
-### TPS 测速口径
+内置测速先执行短预热，再发送固定**流式**生成请求（最多 `256` tokens），按 **`(总输出 tokens − 首块 tokens) / (末块时间 − 首块时间)`** 计算解码速度，排除排队与预填充耗时。缺少逐块 usage 时按首块 1 token 估算并标记 `stream_decode_estimate`。`/v1/models` 中的 `tokensPerSecond` 为最近一次成功测速值，实例卸载后模型库仍会保留历史测速记录。
 
-内置测速先执行短预热，再发送固定的**流式**数字序列任务，最多生成 `256` tokens。TPS 按 **`(总输出 tokens − 首块 tokens) / (末块时间 − 首块时间)`** 计算，排除首 token 之前的排队和预填充时间。缺少逐块 usage 时，按首块 1 token 估算，并在任务结果标记 `stream_decode_estimate`；投机解码的大块输出会影响估算精度。
+</details>
 
-任务结果另外记录首 token 延迟和整次请求吞吐。未结束、缺少 usage 或没有有效解码区间的流不会保存为成功测速。`/v1/models` 中本地模型的 `tokensPerSecond` 是**最近成功测速值，不是实时速度**；Magpie 原生目录是否展示这些扩展字段取决于其版本。
-
-最新成功结果保存到部署和模型资产；卸载部署后，模型库仍可保留该模型的最近成功结果。不同上下文、思考设置、并发量、缓存状态和推测参数会影响读数，内置 TPS 也不代表回答质量评分。
+---
 
 ## OpenAI 兼容 API
 
-网关支持以下接口；具体能力由健康的运行实例决定：
-
 | 接口 | 用途 |
 | --- | --- |
-| `GET /v1/models` | 获取运行中且健康的模型路由、上下文、输出上限和模态信息；配置上游网关后一并列出上游模型 |
-| `GET /v1/models/{model}` | 获取指定路由的信息 |
-| `POST /v1/chat/completions` | 聊天、工具调用和 SSE 流式响应 |
+| `GET /v1/models` | 列出健康本地路由（含上下文、输出上限与输入模态）及已配置上游模型 |
+| `GET /v1/models/{model}` | 查询指定模型路由详情 |
+| `POST /v1/chat/completions` | 对话、工具调用（`tools` / `tool_calls`）、多模态与 SSE 流式响应 |
 | `POST /v1/completions` | 文本补全 |
-| `POST /v1/responses` | Responses 请求，经 Magpie 或本地适配处理 |
-| `POST /v1/embeddings` | 向支持嵌入能力的实例发送请求 |
+| `POST /v1/responses` / `GET /v1/responses/{id}` | Responses 协议适配（支持 gzip / zstd 请求解压与会话路由） |
+| `POST /v1/images/generations` / `edits` | OpenAI 兼容文生图与参考图编辑（按需自动拉起已停止的生图实例） |
+| `POST /v1/embeddings` | 向量嵌入（面向声明 `embedding` 能力的实例） |
+| `POST /v1/decisions` | Laya 决策模型专用端点 |
 
-启用 Magpie 后，原生 Magpie Key 使用它的目录和路由，模型 ID 通常为 `dgx-local/<本地路由名>` 或其他服务商前缀。旧 `dgx_` Key 保留管理器的本地上下文、输出上限和测速元数据；与上游合并目录时会去掉同一本地模型的重复前缀条目。以调用 `/v1/models` 实际返回的 ID 为准，不要手工拼接显示名称。新 Key 的权限、配额和模型开放范围在 Magpie 管理。
+### 关键路由行为
 
-旧网关 Key 创建时只返回一次原文，管理器数据库仅保存哈希；Magpie 原生 Key 由 Magpie 管理。它们与 Hugging Face Token、服务商密钥、内部桥接凭据分别管理。
+- **会话头透传**：Magpie 转发保留 Codex `session_id` 等会话头，避免多任务被合并到同一会话。前置 Nginx 需在 `server` 块中启用 `underscores_in_headers on;`。
+- **推理强度映射**：对于原生 Flash Next（`Qwen4ExpForConditionalGeneration`）与 Qwen Fixed 模板，模型目录公布 `low / medium / xhigh` 三档（`high` 兼容映射到 `xhigh`），同时作用于 Chat Completions 与 Responses。
+- **服务端采样默认值**：本地对话与补全请求的 `temperature`、`top_p`、`top_k`、`min_p`、重复惩罚等采样参数以部署保存的默认值为准，客户端传入的采样字段会被忽略；输出上限、`stop` 与思考选项保持正常透传。
+- **流式保活与多模态**：本地桥接流式路径提供 15 秒 SSE 心跳与 30 分钟读超时（Magpie 代理层 10 分钟）；支持标准 `image_url`、`video_url`、data URL 及 `input_image` / `input_video` 别名。
 
-Magpie 转发会保留 Codex 的 `session_id` 及其他受支持客户端的会话头，避免共享首条环境说明的独立任务被识别为同一会话。若前置 Nginx，需在对应 `server` 中配置 `underscores_in_headers on;`，否则 `session_id` 会在到达面板前被丢弃。希望新任务分散到不同渠道时，路由组选 `rotate`，并用 `turn` 保持同一轮工具调用；只修改会话保持方式不会把默认的 `smart` 策略改为轮换。
-
-对于已识别的原生 Flash Next（`Qwen4ExpForConditionalGeneration`）和 Qwen Fixed 模板，本地模型目录公布 `reasoning_levels` / `supported_reasoning_levels` 为 `low / medium / xhigh`；`high` 兼容映射到 `xhigh`。Chat Completions 与 Responses 均保留这些档位，`enable_thinking` 不会把此类模型降为只有开关。Magpie 可用 `magpie model efforts dgx-local/<模型ID> low,medium,xhigh` 保存相同档位；更新后需让客户端重新发现模型。此设置不适用于只有思考开关的模型。
-
-本地聊天 / 补全请求的 **采样参数以部署保存的默认值为准**：客户端传入的 temperature、top-p、top-k、min-p、重复惩罚等采样字段会被丢弃。客户端的输出上限、stop 和思考选项保留原有处理逻辑；这些字段仍受模型与运行时能力限制。远程模型按对应服务商规则处理。
-
-### Python 流式调用
+### Python 流式调用示例
 
 ```bash
 python -m pip install openai
@@ -242,10 +323,8 @@ models = client.models.list().data
 if not models:
     raise RuntimeError("没有健康的模型路由，请先在面板启动部署")
 
-# 实际接入时可改成列表中指定的聊天模型 ID
-model_id = models[0].id
 for chunk in client.chat.completions.create(
-    model=model_id,
+    model=models[0].id,
     messages=[{"role": "user", "content": "请用中文介绍你能完成的任务。"}],
     stream=True,
 ):
@@ -254,141 +333,166 @@ for chunk in client.chat.completions.create(
 print()
 ```
 
-### 工具调用与多模态
+更多调用示例见 [`examples/`](examples/)，完整接口规范见 [`docs/API.md`](docs/API.md)。
 
-工具调用使用 OpenAI `tools` / `tool_calls` 协议。工具实际执行由客户端负责，网关负责路由和协议兼容。本地桥接的流式路径提供 15 秒 SSE 保活，读取超时为 30 分钟；Magpie 代理层读取超时为 10 分钟，外部反向代理也可能有自己的限制。
+---
 
-图像和视频需要模型、处理器资产与运行时同时支持。网关接受 OpenAI `image_url`、运行时兼容的 `video_url` 和 data URL，并规范化常见 `input_image` / `input_video` 别名；文本专用路由不会接收媒体请求。可通过 `/v1/models` 的 `input_modalities` 确认已声明能力。
+## 图片生成、超分与独立分享页
 
-更多调用示例见 [`examples/`](examples/)，管理与推理接口说明见 [`docs/API.md`](docs/API.md)。
+### 图片创作与超分工作台
 
-## 图片生成与超分
+「图片生成」工作台面向 `viggle` 运行时家族，支持 **Qwen-Image-2.1-Turbo-NVFP4**（配方见 [`deploy/images/qwen-image-turbo/`](deploy/images/qwen-image-turbo/)）、**Viggle Turbo** 与 **NitroFusion2** 专用镜像：
 
-“图片生成”页面对应 `viggle` 运行时。先准备 Qwen-Image-2.1 基础权重、Viggle Turbo v0.2.1 LoRA / 调度器以及兼容的专用镜像，再从“部署实例”启动服务。当前适配固定基础 revision，详见 [`image_schema.py`](backend/app/image_schema.py) 与 [`viggle.py`](backend/app/runtime/viggle.py)。**仓库仅包含面板、请求协议和运行时适配；`/opt/viggle/server.py`、量化编码器、Real-ESRGAN / SUPIR 权重及执行环境需由专用镜像提供，通用管理器镜像无法替代。**
+- **文生图与参考图编辑**：支持多档分辨率（1024 / 1536 / 2048）、宽高比与自定义尺寸、步数、Seed 以及 1–3 张 PNG / JPEG / WebP 参考图（单张上限 16 MiB）编辑。
+- **超分增强**：对任意历史结果执行 Real-ESRGAN 快速超分或 SUPIR-F 细节重建（目标长边 2048 / 4096），结果独立保存并保留原图。
+- **任务队列与存储**：最多允许 4 个排队/运行中的生图任务，输入与输出持久化在 `data/image-studio/`。
 
-- 文生图支持提示词、1024 / 1536 / 2048 分辨率档、宽高比、自定义尺寸、4 / 6 / 8 步和 seed。
-- 图生图支持上传 1–3 张 PNG / JPEG / WebP，每张最多 16 MiB；编辑使用 1024 或 1536 档。
-- 满意的历史结果可以再执行 Real-ESRGAN 快速超分或 SUPIR-F 细节重建，目标长边为 2048 / 4096；可调分块参数，SUPIR 另有步数、CFG 与约束强度。结果另存，保留原图。
-- 当前队列最多接收 4 个待处理或运行中的图片任务，使用独立任务通道；输入和结果保存于 `data/image-studio/`。
+### 独立分享页（`/image-studio`）
 
-超分依赖对应算法和权重，生成式细节可能改变原图，不能保证无损还原。内存拒绝启动提示来自图片运行时；其模型加载策略和系统余量与管理器的部署预检是两套配置。并存多个模型前要按实际任务测量峰值，单看空闲内存无法保证 4K 超分可运行。
+管理员可在后台「图片生成」页点击「打开独立页面 / 复制分享链接」，向外部协作者提供独立的图片创作界面，**无需管理员账号**：
+
+- **自定义独立域名**：生产构建时通过环境变量 `VITE_IMAGE_SHARE_URL` 指定独立分享域名（例如 `https://images.example.com`，配合反向代理仅放行 `/image-studio`、`/assets/` 与 `/api/image-share/`）；未设置时默认使用本站 `/image-studio`。
+- **密钥认证与权限隔离**：兼容旧 `dgx_` Key 与 Magpie 网关 Key，按密钥隔离历史记录与下载权限，仅展示该 Key 获授权且正在运行的图片模型（Magpie `dgx-local` 需暴露对应图片模型 ID）。
+- **预算与安全边界**：生图请求不经过 Magpie token 计费，设有 Magpie 用量预算的 Key 会被拒绝登录。API Key 仅经请求头提交，换取加密 HttpOnly 会话 Cookie，写操作校验 CSRF，且每次下载与生成均实时复验 Key 有效性（吊销即时生效）。
+
+---
 
 ## AI 运维助手
 
-在“API 网关与 AI 服务”的 Magpie 中配置远程服务商。启用 Magpie 后，部署建议与运维助手会同步已启用的聊天模型，调用经 Magpie 转发，不在管理器中额外保存一份厂商密钥。本地 `dgx-local` 服务商不加入这份远程诊断服务列表。连接测试分别检查服务可达性、模型列表与默认模型结构化响应。
+在 **API 网关与 AI 服务** 中配置远程在线 AI 服务商后，部署参数推荐与「AI 运维助手」会自动同步可用模型列表（经 Magpie 转发，无需在管理器重复保存厂商密钥，且自动排除本地 `dgx-local`）。
 
-运维助手可读取管理器库存、Docker 状态、GPU / 内存、端口、日志、任务和网关指标。涉及主机 Shell 的操作会形成持久化计划，显示具体命令、工作目录、超时、影响和回滚方式，由管理员在面板批准后交给 Host Agent 执行。
+- **只读自动采集**：自动检查库存、Docker 状态、GPU/内存、端口、容器日志、任务记录与网关指标。
+- **变更逐项审批**：涉及主机 Shell 操作时生成结构化执行计划，清晰呈现待执行命令、工作目录、超时、影响范围与回滚方案，经管理员点击「批准执行」后交由 Host Agent 通过签名 Unix Socket 执行。
 
-Host Agent 通过本机 Unix socket 与签名请求通信，安装位置包括：
-
-| 路径 | 内容 |
+| Host Agent 主机路径 | 用途 |
 | --- | --- |
-| `/run/dgx-spark-manager/ops-agent.sock` | 通信 socket |
-| `/etc/dgx-spark-manager/ops-agent.key` | 主机代理认证密钥 |
-| `/usr/local/lib/dgx-spark-ops-agent/` | 代理代码 |
-| `/var/lib/dgx-spark-ops-agent/jobs/` | 执行任务数据 |
+| `/run/dgx-spark-manager/ops-agent.sock` | 管理器与代理的本机 Unix Socket 通信入口 |
+| `/etc/dgx-spark-manager/ops-agent.key` | 请求签名认证密钥 |
+| `/usr/local/lib/dgx-spark-ops-agent/` | 代理程序目录 |
+| `/var/lib/dgx-spark-ops-agent/jobs/` | 审批执行任务与输出留存 |
 
-## 配置与数据目录
+---
 
-Compose 的常用配置位于 `.env`，完整示例见 [`.env.example`](.env.example)：
+## 配置、升级、备份与卸载
 
-| 配置项 | 用途 / 默认行为 |
+<details>
+<summary><strong>核心环境变量说明（完整模板见 <code>.env.example</code>）</strong></summary>
+
+| 变量 | 说明与默认行为 |
 | --- | --- |
-| `DGX_SECRET_KEY` | 会话签名及已保存凭据的加密基础，至少 32 字符；恢复数据时应保留原值 |
-| `DGX_ADMIN_USERNAME` / `DGX_ADMIN_PASSWORD` | 管理员账号，默认用户名 `admin`，密码至少 12 字符 |
-| `DGX_LISTEN_HOST` / `DGX_LISTEN_PORT` | Compose 服务监听地址，默认 `0.0.0.0:3000` |
-| `DGX_ALLOWED_ORIGINS` | 允许的浏览器来源，应与实际访问地址一致 |
-| `DGX_COOKIE_SECURE` | HTTPS 部署可设为 `true` |
-| `HF_HOME_HOST` / `MODEL_HOME_HOST` | 宿主机 Hugging Face 根目录与模型目录 |
-| `LLAMA_CPP_HOME_HOST` | llama.cpp 主机目录，默认 `/opt/llamacpp`，在管理器内只读挂载 |
-| `PUID` / `PGID` | 管理器进程用户与用户组 |
-| `DOCKER_GID` / `OPS_AGENT_GID` | Docker socket 和 Host Agent 访问组 |
-| `DGX_DEPLOYMENT_STARTUP_TIMEOUT_SECONDS` | 模型部署启动等待时间，默认 `1200` 秒 |
-| `DGX_MAGPIE_*` | 合并网关页面与本地桥接配置，见上方 Magpie 接入说明 |
-| `DGX_FALLBACK_BASE_URL` / `DGX_FALLBACK_API_KEY` | 旧网关上游默认值；通过管理 API 保存的配置优先 |
-| `DGX_UPSTREAM_MODELS_CACHE_SECONDS` | 上游模型列表缓存时间，默认 `30` 秒 |
-| `DGX_GATEWAY_THROUGHPUT_WINDOW_SECONDS` | 原生网关统计 API 的 Token 吞吐窗口，默认 `300` 秒；与模型 decode TPS 不是同一指标 |
+| `DGX_SECRET_KEY` | 会话签名与凭据加密主密钥（至少 32 字符，恢复备份需保留原值） |
+| `DGX_ADMIN_USERNAME` / `DGX_ADMIN_PASSWORD` | 管理员账户，默认 `admin`，密码至少 12 字符 |
+| `DGX_LISTEN_HOST` / `DGX_LISTEN_PORT` | 服务监听地址与端口，默认 `0.0.0.0:3000` |
+| `DGX_ALLOWED_ORIGINS` | 允许的浏览器访问来源（CORS） |
+| `DGX_COOKIE_SECURE` | HTTPS 反代环境下设为 `true` |
+| `HF_HOME_HOST` / `MODEL_HOME_HOST` | 宿主机 Hugging Face 与模型根目录 |
+| `LLAMA_CPP_HOME_HOST` | 宿主机 llama.cpp 目录，默认 `/opt/llamacpp`（只读挂载） |
+| `PUID` / `PGID` / `DOCKER_GID` / `OPS_AGENT_GID` | 容器进程用户及 Docker / Host Agent 访问组 ID |
+| `DGX_DEPLOYMENT_STARTUP_TIMEOUT_SECONDS` | 实例启动超时上限，默认 `1200` 秒 |
+| `DGX_MAGPIE_*` | Magpie 合并管理与本地桥接配置 |
+| `DGX_FALLBACK_BASE_URL` / `DGX_FALLBACK_API_KEY` | 旧网关上游默认值（管理 API 保存值优先） |
+| `DGX_UPSTREAM_MODELS_CACHE_SECONDS` | 上游模型列表缓存秒数，默认 `30` |
+| `DGX_GATEWAY_THROUGHPUT_WINDOW_SECONDS` | 网关吞吐统计时间窗，默认 `300` 秒 |
 
-Compose 数据库位于 `./data/manager.db`，模型文件保存在配置的宿主机目录。其他后端设置见 [`backend/app/config.py`](backend/app/config.py)；新增环境配置时，也需要将其显式传给 Compose 服务，不能仅假定写入 `.env` 就会进入容器。
+更多后端项详见 [`backend/app/config.py`](backend/app/config.py)；新增 Compose 环境变量时需同步透传到 `compose.yaml`。
 
-## 更新、备份与卸载
+</details>
 
-### 更新 Compose 安装
+### 更新与备份
 
 ```bash
-# 在仓库目录执行；先备份，再同步并重建
+# Docker Compose：先备份数据库与 .env，再拉取代码、更新 Host Agent 并重建管理器
 ./scripts/backup.sh
 git pull --ff-only
 sudo ./scripts/install-ops-agent.sh --apply
 ./scripts/update.sh
 curl -fsS http://127.0.0.1:3000/api/health
-```
 
-`update.sh` 负责拉取构建基础镜像、重新构建和启动管理器，**不会执行 `git pull`，也不会自动备份数据库或更新 Host Agent**。管理器容器启动时执行 Alembic 数据库迁移。
-
-### 备份与恢复
-
-```bash
-./scripts/backup.sh
+# 还原备份
 ./scripts/restore.sh backups/dgx-manager-YYYYMMDDTHHMMSSZ.tar.gz
-```
 
-Compose 备份通过 SQLite backup API 创建一致性副本，并将副本与 `.env` 打包；不包含模型权重、Docker 镜像、图片输入 / 结果、Magpie 配置和 Host Agent 的密钥或任务数据。这些目录和凭据需另行备份，尤其是 `data/image-studio/` 与独立 Magpie 的持久化目录。恢复脚本会停止管理器、还原数据库与环境文件，再启动服务。
-
-原生安装使用独立更新流程，它会先备份 SQLite 数据库：
-
-```bash
+# 原生 systemd 更新（自动执行 SQLite 备份）
 git pull --ff-only
 ./scripts/update-native.sh
 ```
 
-原生安装的 `data/native.env` 需另行保管；Compose 的备份与恢复脚本不适用于该安装方式。
+> `backup.sh` 通过 SQLite Backup API 备份 `data/manager.db` 与 `.env`，模型权重、Docker 镜像、`data/image-studio/`、独立 Magpie 配置与 Host Agent 密钥需另行备份。
 
 ### 卸载
 
 ```bash
-# Compose：立即停止并移除管理器，保留数据和模型
+# Compose：停止并移除管理器容器（保留数据与模型；附加 --purge 一并清理数据库）
 ./scripts/uninstall.sh
 
-# 原生安装：先预览，再执行
+# 原生安装：先预览再执行
 ./scripts/uninstall-native.sh
 ./scripts/uninstall-native.sh --apply
 
-# 单独卸载 Host Agent：先预览，再执行
+# 单独卸载 Host Agent
 ./scripts/uninstall-ops-agent.sh
 sudo ./scripts/uninstall-ops-agent.sh --apply
 ```
 
-需要一并删除管理器数据库与审计数据时，Compose 使用 `uninstall.sh --purge`；原生安装使用 `uninstall-native.sh --apply --purge`。模型目录仍保留，推理实例和 Docker 镜像也不会因为卸载管理器而统一清理。
+---
 
 ## 常见问题
 
-**面板能打开，客户端却看不到模型。** 本地桥接只发布运行且健康的路由；Magpie 原生目录可能还需刷新。检查实例状态、网关 Key 的模型权限、`dgx-local` 的桥接地址和客户端 Base URL 中的 `/v1`，模型 ID 使用接口返回值。
+<details>
+<summary><strong>面板正常打开，但客户端看不到本地模型</strong></summary>
 
-**在哪里创建对外 API Key？** 进入“API 网关与 AI 服务”内的 Magpie 网关密钥管理。页面下方“现有访问密钥”只维护旧 Key；不要向客户端分发内部桥接凭据。
+本地桥接仅发布运行中且健康检查通过的实例，Magpie 目录可能需要手动或定时刷新。请依次检查实例健康状态、网关 Key 的模型白名单、`dgx-local` 桥接地址，以及客户端 Base URL 是否以 `/v1` 结尾。
 
-**合并页面提示 Magpie 加载失败。** 先确认独立 Magpie 服务已启动、3425 / 3430 端口可达，管理器启用了 `DGX_MAGPIE_ENABLED` 且 Web Key 一致。单独运行管理器安装脚本不会安装 Magpie。
+</details>
 
-**上下文设得很大，实际容量较小。** 配置上限、运行时可分配 Token 池和单次输出上限是不同指标。检查 SGLang 启动结果、总 Token 槽和网关公布的有效上下文；增加上限本身不会增加统一内存。
+<details>
+<summary><strong>对外 API Key 应该在哪里创建？</strong></summary>
 
-**模型思考或执行工具后不再输出。** 分别检查客户端的工具执行结果、`finish_reason`、实际输出上限及容器日志。模型可能返回正常 `stop` 但没有有效回答，客户端也可能遇到工具命令错误；不能仅凭界面停止判断为 OOM。网关不会通过语义重试自动改写回答。
+启用 Magpie 后请在 **API 网关与 AI 服务** 页面的 Magpie 密钥管理中创建对外 Key；页面底部的「现有访问密钥」仅用于维护历史 `dgx_` Key，切勿将内部桥接凭据分发给客户端。
 
-**删除模型后磁盘仍然占用很多。** 模型文件、Hugging Face 下载缓存、Docker 镜像层、构建缓存和容器日志是不同存储来源。删除模型任务不等于清理全部 Docker 镜像和构建缓存；可先用 `df -h`、`docker system df -v` 及任务结果核对实际占用。
+</details>
 
-**AI 运维提示 Host Agent 不可用。** 检查 `systemctl status dgx-spark-ops-agent.socket`、socket 挂载、密钥文件与访问组；原生安装还需要正确设置主机密钥路径。
+<details>
+<summary><strong>合并网关页面提示 Magpie 加载失败</strong></summary>
 
-更多排查步骤见 [故障排查文档](docs/TROUBLESHOOTING.md)。
+确认独立 Magpie 服务运行正常且本机 `3425` / `3430` 端口可达，同时核对 `.env` 中 `DGX_MAGPIE_ENABLED=true` 且 `DGX_MAGPIE_WEB_KEY` 与 Magpie 配置一致。
 
-## 本地开发
+</details>
 
-后端要求 Python 3.11+；容器构建使用 Python 3.12。以下命令适用于 Linux 开发环境：
+<details>
+<summary><strong>配置了很大的上下文，实际可用窗口更小</strong></summary>
+
+配置上下文、运行时可分配的 KV Token 池（`max_total_tokens`）与单次输出上限为三个独立指标，请查看 SGLang 启动日志及 `/v1/models` 返回的有效窗口元数据。
+
+</details>
+
+<details>
+<summary><strong>删除模型后磁盘占用仍未明显下降</strong></summary>
+
+模型目录、Hugging Face 缓存、Docker 镜像层、构建缓存与容器日志分别占空间；删除模型任务仅移除模型权重本身，可用 `df -h` 与 `docker system df -v` 进一步定位占用来源。
+
+</details>
+
+<details>
+<summary><strong>AI 运维助手提示 Host Agent 不可用</strong></summary>
+
+检查 `systemctl status dgx-spark-ops-agent.socket`、socket 挂载路径、`/etc/dgx-spark-manager/ops-agent.key` 权限与 `dgx-spark-ops` 组映射。
+
+</details>
+
+更多排查流程见 [故障排查文档](docs/TROUBLESHOOTING.md)。
+
+---
+
+## 本地开发与项目结构
+
+### 后端（Python 3.11+，容器使用 3.12）
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
 export DGX_SECRET_KEY='development-secret-key-change-before-production'
-export DGX_ADMIN_PASSWORD='Development-password-1234'
+export DGX_ADMIN_PASSWORD='change-me-local-admin-pass'
 mkdir -p data
 alembic upgrade head
 
@@ -397,7 +501,7 @@ ruff check backend host_agent
 uvicorn app.main:app --app-dir backend --reload --port 3000
 ```
 
-前端使用 Node.js 22+，pnpm 版本由 `frontend/package.json` 固定：
+### 前端（Node.js 22+，pnpm 版本由 `frontend/package.json` 固定）
 
 ```bash
 cd frontend
@@ -409,27 +513,33 @@ pnpm build
 pnpm dev
 ```
 
-Vite 默认监听 `5173`，将 `/api` 和 `/v1` 代理到 `127.0.0.1:3000`。调试嵌入式 Magpie 时使用后端提供的构建页面（`pnpm build` 后打开 3000 端口），保证同源认证和代理路径一致。Docker 和 GPU 相关集成功能需要相应主机环境。
+Vite 开发服务默认监听 `5173` 并将 `/api` 与 `/v1` 代理至 `127.0.0.1:3000`。调试嵌入式 Magpie 面板时建议执行 `pnpm build` 后直接访问 `3000` 端口以保证同源认证路径一致。
+
+### 目录结构
 
 ```text
-backend/app/        API、部署服务、运行时适配和网关
-backend/tests/      后端测试
-backend/migrations/ 数据库迁移
-frontend/src/       中文管理界面
-host_agent/         主机诊断与计划执行代理
-deploy/             systemd 单元和专用镜像配方
-scripts/            安装、更新、备份、恢复和卸载脚本
-examples/           API 调用示例
-docs/               架构、接口、兼容性和排障说明
+backend/app/        FastAPI 路由、部署编排、多运行时适配器、图片工作台与网关代理
+backend/tests/      后端与网关自动化测试
+backend/migrations/ Alembic 数据库迁移脚本
+frontend/src/       React 19 橙色系管理控制台与独立生图分享页
+host_agent/         基于 Unix Socket 签名验证的主机运维执行代理
+deploy/             systemd 单元与专用推理/生图 Docker 配方
+scripts/            安装、升级、备份、恢复与卸载脚本
+examples/           OpenAI SDK 调用示例
+docs/               架构、接口、兼容性、排障文档与界面示例图
 ```
+
+---
 
 ## 文档与许可证
 
-- [架构说明](docs/ARCHITECTURE.md)
-- [API 说明](docs/API.md)
-- [兼容性说明](docs/COMPATIBILITY.md)
-- [故障排查](docs/TROUBLESHOOTING.md)
-- [产品设计](PRODUCT.md)
-- [界面设计](DESIGN.md)
+| 文档 | 内容 |
+| --- | --- |
+| [架构说明](docs/ARCHITECTURE.md) | 运行拓扑、后端模块、信任边界与前端架构 |
+| [API 文档](docs/API.md) | 管理接口、OpenAI 兼容网关、Magpie 集成与分享页接口 |
+| [兼容性说明](docs/COMPATIBILITY.md) | DGX Spark 硬件基线、运行时矩阵与模型卡推荐策略 |
+| [故障排查](docs/TROUBLESHOOTING.md) | 常见部署、权限、网络与存储故障处理 |
+| [界面设计规范](DESIGN.md) | 橙色系双主题视觉 Token、组件规范与交互约束 |
+| [产品设计](PRODUCT.md) | 产品目标与核心流程定义 |
 
-项目使用 [MIT 许可证](LICENSE)。随仓库分发的第三方聊天模板保留其独立许可证，详见模板目录。
+本项目采用 [MIT 许可证](LICENSE) 开源；随仓库分发的第三方聊天模板保留其各自原始许可证（详见 [`backend/app/chat_templates/`](backend/app/chat_templates/)）。

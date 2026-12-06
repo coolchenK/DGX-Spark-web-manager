@@ -260,4 +260,6 @@ socket.
 
 ## Frontend
 
-React Router provides ten authenticated surfaces. TanStack Query owns server state and polling, Zustand keeps only session/CSRF and theme preferences, and Ant Design supplies accessible product controls. Large pages are code-split. Tables switch to summary lists on narrow viewports, while destructive operations keep explicit confirmation text.
+React Router provides ten authenticated management surfaces plus the standalone `/image-studio` key-authenticated sharing surface. TanStack Query owns server state and polling, Zustand keeps only session/CSRF and theme preferences, and Ant Design supplies accessible product controls styled with the warm-neutral + spark orange design system documented in `DESIGN.md` (dark `#f97316`, light `#c2410c`, plus system-preference tracking). Large pages are code-split, tables switch to summary cards on narrow viewports, deployment management uses a four-step guided wizard with live memory estimation and draft protection, and destructive operations keep explicit confirmation text.
+
+Backend runtime adapters cover `sglang`, `vllm`, `llama_cpp`, `basalt`, `strata`, `tandem`, `viggle` (Qwen-Image-2.1 Turbo / Viggle / NitroFusion2), and `laya`, alongside OpenAI-compatible chat, responses, embeddings, decisions, and image generation/edit routes.

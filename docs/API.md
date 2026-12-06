@@ -671,7 +671,17 @@ and resource checks. An edit uses a health-gated container replacement and rollb
 - `GET /v1/models/{model}`
 - `POST /v1/chat/completions`
 - `POST /v1/completions`
+- `POST /v1/responses` and `GET /v1/responses/{response_id}`
+- `POST /v1/images/generations` and `POST /v1/images/edits` (activates stopped image deployments on demand when permitted)
+- `POST /v1/decisions` for Laya deployments
 - `POST /v1/embeddings` for deployments advertising `embedding`
+
+## Standalone Image Sharing Endpoints
+
+- `POST /api/image-share/session`, `GET /api/image-share/session`, `DELETE /api/image-share/session` (validates legacy `dgx_` keys or Magpie gateway keys via `Authorization: Bearer ...` and issues an encrypted HttpOnly cookie plus CSRF token; rejects budget-limited Magpie keys)
+- `GET /api/image-share/models` (lists running image models permitted for the authenticated key)
+- `GET /api/image-share/images`, `POST /api/image-share/images`, `GET /api/image-share/images/{task_id}/output`, `DELETE /api/image-share/images/{task_id}` (key-partitioned history and downloads with live key revalidation)
+- `GET /api/image-share/tasks/{task_id}`, `DELETE /api/image-share/tasks/{task_id}`, `POST /api/image-share/tasks/{task_id}/resume`
 
 Without Magpie, `GET /v1/models` lists running, healthy local deployments and exposed upstream
 models. Local names take precedence. An unavailable upstream does not remove local models; the

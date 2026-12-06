@@ -32,6 +32,9 @@ directly on the Spark. No x86 emulation is required.
 | SGLang | Local `sglang-inkling:specforge` image reports `linux/arm64`; Qwen responds through `/v1/models` and chat completions | Supported and enabled |
 | vLLM | `vllm/vllm-openai:v0.27.1` reports `linux/arm64`; Nemotron responds through `/v1/models` | Supported and enabled |
 | llama.cpp | Native ARM64/CUDA `llama-server` under `/opt/llamacpp`; GGUF, mmproj and model-native MTP are adapter-managed | Supported and enabled |
+| Basalt | Local `dgx-local/basalt:qwen4exp-6f472f6-cu130` serves `.basalt` container packs with resident section accounting and elastic INT8 KV | Supported and enabled |
+| Strata / Tandem | Local `dgx-local/aeon-strata:0.2.18` and `dgx-local/tandemllm:0.15.2-cu130` adapters for dedicated pack/launch-contract deployments | Supported for dedicated packs |
+| Image Studio (`viggle`) | Dedicated `viggle-image`, `qwen-image-turbo`, and `nitrofusion-image` ARM64 images for generation, reference edits, and upscaling | Supported with dedicated images |
 | TensorRT-LLM | No installed server/image was found and no minimum run was performed | Not enabled in this release |
 | Transformers server | No standalone OpenAI-compatible runtime was found | Not enabled in this release |
 
